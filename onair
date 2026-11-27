@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Start / stop the OnAir Flow GUI container and manage its users.
+# Usage: ./onair start|stop|restart|status|logs|create-admin|users|reset-password EMAIL
+set -euo pipefail
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+[[ -f "$REPO/onair.env" ]] && source "$REPO/onair.env"
+DATA=${ONAIR_DATA:-$HOME/onair-data}
+PORT=${ONAIR_PORT:-3000}
+NAME=onair-flow
+SOCK=/var/run/docker.sock
+
+start() {
+  if docker ps --format '{{.Names}}' | grep -qx $NAME; then echo "already running: http://localhost:$PORT"; return; fi
+  docker rm -f $NAME >/dev/null 2>&1 || true
+  mkdir -p "$DATA"
+  # The data folder is mounted at the same path as on the host, so the containers that the GUI
+  # starts through the host docker socket can mount the same paths (no docker-in-docker).
+  docker run -d --name $NAME --restart unless-stopped \
+    -p "$PORT:3000" \
+    --user "$(id -u):$(id -g)" --group-add "$(stat -c %g $SOCK)" -e HOME=/tmp \
+    -v $SOCK:$SOCK \
+    -v "$DATA:$DATA" -e ONAIR_DATA="$DATA" -e ONAIR_MAX_PARALLEL="${ONAIR_MAX_PARALLEL:-2}" \
+    onair/flow-gui:0.1 >/dev/null
+  for _ in $(seq 1 30); do
+    curl -sf "http://localhost:$PORT/login" >/dev/null 2>&1 && { echo "OnAir Flow running: http://localhost:$PORT"; return; }
+    sleep 1
+  done
+  echo "the GUI did not answer, see: ./onair logs" >&2; exit 1
+}
+
+case ${1:-} in
+  start) start ;;
+  stop) docker rm -f $NAME >/dev/null && echo stopped ;;
+  restart) docker rm -f $NAME >/dev/null 2>&1 || true; start ;;
+  status) docker ps --filter name=^/$NAME$ --format 'running since {{.RunningFor}} on {{.Ports}}' | grep . || echo "not running" ;;
+  logs) docker logs -f $NAME ;;
+  create-admin) docker exec -it $NAME python manage.py create-admin ;;
+  users) docker exec $NAME python manage.py list ;;
+  reset-password) docker exec -it $NAME python manage.py reset-password "${2:?email}" ;;
+  *) echo "usage: $0 start|stop|restart|status|logs|create-admin|users|reset-password EMAIL"; exit 2 ;;
+esac

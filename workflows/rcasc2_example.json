@@ -1,0 +1,51 @@
+{
+ "name": "Single cell \u00b7 rCASC2 example (PBMC chr21)",
+ "description": "cellranger index on chr21, cellranger count on the PBMC subset. Requires the rCASC2 images (see README: they need the 10x cellranger tarball).",
+ "nodes": [
+  {
+   "id": "n1",
+   "module": "rcasc2/cellranger_index",
+   "label": "cellranger index (chr21)",
+   "x": 40,
+   "y": 80,
+   "values": {
+    "fastafile": "$DATA/examples/rcasc2/reference/chr21.fa",
+    "gtffile": "$DATA/examples/rcasc2/reference/Homo_sapiens.GRCh37.75.21.gtf",
+    "gene_biotype": "protein_coding",
+    "max_memory": "16",
+    "threads": "8",
+    "quiet": "false"
+   }
+  },
+  {
+   "id": "n2",
+   "module": "rcasc2/cellranger_count",
+   "label": "cellranger count",
+   "x": 420,
+   "y": 120,
+   "values": {
+    "fastqs": "$DATA/examples/rcasc2/fastq",
+    "chemistry": "auto",
+    "expect_cells": "NULL",
+    "force_cells": "NULL",
+    "nosecondary": "NULL",
+    "r1length": "NULL",
+    "r2length": "NULL",
+    "lanes": "NULL",
+    "save_bam": "false",
+    "max_memory": "16",
+    "threads": "8",
+    "quiet": "false"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "n1",
+   "from_port": "outdir",
+   "to": "n2",
+   "to_port": "transcriptome",
+   "subpath": "chr21"
+  }
+ ]
+}

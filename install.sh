@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# OnAir Flow installer: builds the GUI, prepares the module images, installs the example data
+# and starts the GUI on http://localhost:<port>.
+#
+#   ./install.sh [--data DIR] [--port N] [--no-examples] [--with-arc] [--pull-bulk]
+#                [--rcasc2-cellranger /path/cellranger-10.1.0.tar] [--build] [--no-start]
+#
+# Images published by the GitHub Action (ghcr.io/<owner>/onair-*) are pulled when available,
+# otherwise (or with --build) they are built locally. Set ONAIR_REGISTRY to use another owner.
+set -euo pipefail
+
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DATA=${ONAIR_DATA:-$HOME/onair-data}
+PORT=3000
+EXAMPLES=1; WITH_ARC=0; PULL_BULK=0; START=1; CR_TAR=""; BUILD=0
+REGISTRY=${ONAIR_REGISTRY:-ghcr.io/jupydocompatibledockerimages}
+TOOLEVAL_PARTS_URL=https://media.githubusercontent.com/media/onAir-CNA/toolEval/main/docker_image_parts
+CAR_NGS_V2_ZIP=https://github.com/ReproducibleBioinformatics/CAR_NGS_V2/archive/refs/heads/main.zip
+CAR_NGS_V2_LFS=https://media.githubusercontent.com/media/ReproducibleBioinformatics/CAR_NGS_V2/main
+ONAIR_EXAMPLE_URL=${ONAIR_EXAMPLE_URL:-}   # optional remote tarball of examples/onair_dv90
+
+while (( $# )); do
+  case $1 in
+    --data) DATA=$2; shift ;;
+    --port) PORT=$2; shift ;;
+    --no-examples) EXAMPLES=0 ;;
+    --with-arc) WITH_ARC=1 ;;
+    --pull-bulk) PULL_BULK=1 ;;
+    --rcasc2-cellranger) CR_TAR=$2; shift ;;
+    --no-start) START=0 ;;
+    --build) BUILD=1 ;;
+    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+    *) echo "unknown option $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+c_ok=$'\e[32m'; c_info=$'\e[36m'; c_warn=$'\e[33m'; c_err=$'\e[31m'; c_off=$'\e[0m'
+info() { echo "${c_info}==>${c_off} $*"; }
+ok()   { echo "${c_ok}  ✓${c_off} $*"; }
+warn() { echo "${c_warn}  !${c_off} $*"; }
+die()  { echo "${c_err}  ✗ $*${c_off}" >&2; exit 1; }
+have_image() { docker image inspect "$1" >/dev/null 2>&1; }
+# get_image <local tag> <published name> <build context> [dockerfile]: pull the published image, else build
+get_image() {
+  local tag=$1 remote=$REGISTRY/$2:latest ctx=$3 file=${4:-$3/Dockerfile}
+  if (( ! BUILD )) && docker pull -q "$remote" >/dev/null 2>&1; then
+    docker tag "$remote" "$tag" && ok "$tag (pulled $remote)"
+  else
+    docker build -q -f "$file" -t "$tag" "$ctx" >/dev/null && ok "$tag (built locally)"
+  fi
+}
+
+# ── 1. prerequisites ─────────────────────────────────────────────────────────
+info "Checking prerequisites"
+command -v docker >/dev/null || die "docker not found: install Docker first (https://docs.docker.com/engine/install/)"
+docker info >/dev/null 2>&1 || die "cannot talk to the docker daemon: start Docker, or add your user to the 'docker' group"
+command -v curl >/dev/null || die "curl not found"
+command -v unzip >/dev/null || die "unzip not found"
+ok "docker $(docker version --format '{{.Server.Version}}')"
+mkdir -p "$DATA"
+DATA=$(cd "$DATA" && pwd)
+ok "data folder: $DATA"
+
+# ── 2. GUI image ─────────────────────────────────────────────────────────────
+info "GUI image"
+get_image onair/flow-gui:0.1 onair-flow-gui "$REPO" "$REPO/gui/Dockerfile"
+
+# ── 3. module images ─────────────────────────────────────────────────────────
+info "Preparing module images"
+get_image onair/decrypt:0.1 onair-decrypt "$REPO/modules/decrypt"
+get_image onair/scatomic:0.1 onair-scatomic "$REPO/modules/scatomic"
+
+if (( ! BUILD )) && docker pull -q "$REGISTRY/onair-cna:latest" >/dev/null 2>&1; then
+  docker tag "$REGISTRY/onair-cna:latest" onair/cna:0.1 && ok "onair/cna:0.1 (pulled)"
+else
+if ! have_image jupyter-r-bioinfo:final; then
+  info "Downloading the toolEval image (about 5 GB, from github.com/onAir-CNA/toolEval)"
+  tmp=$(mktemp -d)
+  for a in a b c; do for b in {a..z}; do
+    part=jupyter-r-bioinfo-final.tar.gz.part_$a$b
+    curl -sfL -o "$tmp/$part" "$TOOLEVAL_PARTS_URL/$part" || { rm -f "$tmp/$part"; break 2; }
+    printf '.'
+  done; done; echo
+  ls "$tmp"/*.part_* >/dev/null 2>&1 || die "could not download the toolEval image parts"
+  cat "$tmp"/*.part_* | docker load >/dev/null
+  rm -rf "$tmp"
+fi
+docker build -q -t onair/cna:0.1 "$REPO/modules/cna" >/dev/null && ok "onair/cna:0.1 (built on top of jupyter-r-bioinfo:final)"
+fi
+
+if (( WITH_ARC )); then
+  info "Pulling cellranger-arc (repbioinfo/cellranger_atac, about 26 GB)"
+  docker pull -q repbioinfo/cellranger_atac:latest >/dev/null
+  docker build -q -t onair/arc-count:0.1 "$REPO/modules/arc_count" >/dev/null && ok "onair/arc-count:0.1"
+else
+  warn "cellranger-arc not installed (use --with-arc): the arc_count module will not run"
+fi
+
+if (( PULL_BULK )); then
+  info "Pulling the bulk RNA-seq images (CAR_NGS_V2)"
+  for m in qc_report skewer rsemstarindex rsemstar annotation pca deseq2 filter; do
+    docker pull -q ghcr.io/reproduciblebioinformatics/docker4seq-$m-v2:latest >/dev/null && ok "docker4seq-$m-v2"
+  done
+else
+  ok "bulk RNA-seq images will be pulled automatically at their first run"
+fi
+
+CAR=""
+fetch_car() {
+  [[ -n "$CAR" ]] && return
+  CAR=$(mktemp -d)
+  curl -sfL -o "$CAR/car.zip" "$CAR_NGS_V2_ZIP" || die "could not download CAR_NGS_V2"
+  unzip -q "$CAR/car.zip" -d "$CAR" && CAR=$CAR/CAR_NGS_V2-main
+}
+
+# GitHub zip archives contain Git LFS pointers instead of the large files: fetch the real content
+resolve_lfs() {  # resolve_lfs <local dir> <path of that dir inside CAR_NGS_V2>
+  local dir=$1 repo_path=$2 f
+  while IFS= read -r -d '' f; do
+    head -c 60 "$f" | grep -aq "git-lfs.github.com/spec" || continue
+    curl -sfL -o "$f.tmp" "$CAR_NGS_V2_LFS/$repo_path/${f#$dir/}" && mv "$f.tmp" "$f" \
+      || { rm -f "$f.tmp"; die "could not download the LFS file ${f#$dir/}"; }
+  done < <(find "$dir" -type f -size -1024c -print0)
+}
+
+if [[ -n "$CR_TAR" ]]; then
+  [[ -f "$CR_TAR" ]] || die "cellranger tarball not found: $CR_TAR"
+  info "Building the rCASC2 images with $(basename "$CR_TAR")"
+  fetch_car
+  for m in cellranger_index cellranger_count matrix_reshaper; do
+    d=$CAR/rCASC2/$m/docker
+    cp "$CR_TAR" "$d/cellranger-10.1.0.tar"
+    docker build -q -t rcasc2/$m:local "$d" >/dev/null && ok "rcasc2/$m:local"
+  done
+  warn "rcasc2/demultiplexing needs bcl2fastq (Illumina licence): build it from CAR_NGS_V2/rCASC2/demultiplexing/docker"
+else
+  warn "rCASC2 images not built (they need the 10x cellranger tarball: --rcasc2-cellranger /path/cellranger-10.1.0.tar)"
+fi
+
+# ── 4. example data ──────────────────────────────────────────────────────────
+if (( EXAMPLES )); then
+  info "Installing example data in $DATA/examples"
+  E=$DATA/examples; mkdir -p "$E"
+  if [[ ! -d "$E/bulk_rnaseq/raw_data" || ! -d "$E/rcasc2/fastq" ]]; then
+    fetch_car
+    mkdir -p "$E/bulk_rnaseq" "$E/rcasc2"
+    cp -r "$CAR/BulkRNASeq/testdata/raw_data" "$CAR/BulkRNASeq/testdata/Genome" "$E/bulk_rnaseq/"
+    cp -r "$CAR/rCASC2/testdata/fastq" "$CAR/rCASC2/testdata/reference" "$E/rcasc2/"
+  fi
+  resolve_lfs "$E/bulk_rnaseq" BulkRNASeq/testdata
+  resolve_lfs "$E/rcasc2" rCASC2/testdata
+  ok "bulk RNA-seq (Drosophila, 15 FASTQ) and rCASC2 (PBMC chr21) test data"
+  if [[ ! -d "$E/onair_dv90/atac" ]]; then
+    if [[ -d "$REPO/examples/onair_dv90/atac" ]]; then
+      cp -r "$REPO/examples/onair_dv90" "$E/"
+    elif [[ -n "$ONAIR_EXAMPLE_URL" ]]; then
+      curl -sfL "$ONAIR_EXAMPLE_URL" | tar -xz -C "$E"
+    fi
+  fi
+  [[ -d "$E/onair_dv90/atac" ]] && ok "OnAir DV90 example (250 cells, ATAC fragments + RNA)" \
+    || warn "OnAir DV90 example not available (set ONAIR_EXAMPLE_URL or put it in examples/onair_dv90)"
+fi
+[[ -n "$CAR" ]] && rm -rf "$(dirname "$CAR")"
+
+# ── 5. control script + start ────────────────────────────────────────────────
+cat > "$REPO/onair.env" <<EOF
+ONAIR_DATA=$DATA
+ONAIR_PORT=$PORT
+EOF
+chmod +x "$REPO/onair"
+ok "settings saved in onair.env"
+if (( START )); then
+  "$REPO/onair" restart
+fi
+echo
+echo "${c_ok}OnAir Flow is installed.${c_off}"
+echo "  GUI:          http://localhost:$PORT"
+echo "  data folder:  $DATA"
+echo "  control:      ./onair start | stop | restart | status | logs"

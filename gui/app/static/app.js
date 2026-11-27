@@ -1,0 +1,451 @@
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const api = async (url, opts = {}) => {
+  const r = await fetch(url, opts);
+  if (r.status === 401) { location.href = "/login"; throw new Error("session expired"); }
+  if (!r.ok) { let m = await r.text(); try { m = JSON.parse(m).detail || m; } catch {} throw new Error(m); }
+  return (r.headers.get("content-type") || "").includes("json") ? r.json() : r.text();
+};
+const post = (url, body) => api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const fmtSize = n => n < 1024 ? n + " B" : n < 1 << 20 ? (n / 1024).toFixed(1) + " KB" : n < 1 << 30 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(2) + " GB";
+const fmtTime = t => t ? new Date(t * 1000).toLocaleString("en-GB") : "";
+const toast = (msg, err) => { const s = $("#status"); s.textContent = msg; s.style.color = err ? "var(--err)" : ""; };
+
+let MODULES = [], DATA_ROOT = "/data", HOME = "/data", ROOTS = [], ME = {};
+const modById = id => MODULES.find(m => m.id === id);
+const inputsOf = m => m.items.filter(i => i.is_input);
+const outputsOf = m => m.items.filter(i => i.is_output);
+const paramsOf = m => m.items.filter(i => i.kind === "parameter");
+const localImage = img => /^(onair|rcasc2)\//.test(img) || img.endsWith(":local");
+const imageNote = m => m.image_present ? "" : localImage(m.image)
+  ? "image not built yet: run ./install.sh (see the README for options)"
+  : "image not available locally: it will be pulled at the first run";
+
+// ── tabs ──
+$$("#tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+function showTab(t) {
+  $$("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === t));
+  $$(".tab").forEach(s => s.classList.toggle("active", s.id === "tab-" + t));
+  if (t === "data") fsOpen(fsCwd || HOME);
+  if (t === "jobs") loadJobs();
+  if (t === "users") loadUsers();
+}
+
+// ── path picker ──
+const picker = { el: $("#picker"), cwd: null, sel: null, mode: "dir", resolve: null };
+async function pickPath(mode, start) {
+  picker.mode = mode; picker.sel = null;
+  $("#picker-title").textContent = mode === "dir" ? "Choose a folder" : "Choose a file";
+  $("#picker-choose").textContent = mode === "dir" ? "Use this folder" : "Use the selected file";
+  let s = start || HOME;
+  if (mode === "file" && start) s = s.replace(/\/[^/]*$/, "") || HOME;
+  await pickerOpen(s).catch(() => pickerOpen(HOME));
+  picker.el.showModal();
+  return new Promise(res => picker.resolve = res);
+}
+async function pickerOpen(path) {
+  const d = await api("/api/fs?path=" + encodeURIComponent(path));
+  picker.cwd = d.path; picker.sel = null;
+  $("#picker-path").textContent = d.path;
+  $("#picker-up").disabled = !d.parent;
+  $("#picker-up").onclick = () => pickerOpen(d.parent);
+  const list = $("#picker-list"); list.innerHTML = "";
+  for (const e of d.entries) {
+    if (picker.mode === "dir" && !e.dir) continue;
+    const div = document.createElement("div");
+    div.textContent = (e.dir ? "📁 " : "📄 ") + e.name;
+    div.onclick = () => { $$("div", list).forEach(x => x.classList.remove("sel")); div.classList.add("sel"); picker.sel = e; };
+    div.ondblclick = () => e.dir ? pickerOpen(e.path) : pickerDone(e.path);
+    list.append(div);
+  }
+}
+function pickerDone(v) { picker.el.close(); picker.resolve?.(v); picker.resolve = null; }
+$("#picker-cancel").onclick = () => pickerDone(null);
+$("#picker-choose").onclick = () => {
+  if (picker.mode === "dir") pickerDone(picker.sel?.dir ? picker.sel.path : picker.cwd);
+  else if (picker.sel && !picker.sel.dir) pickerDone(picker.sel.path);
+};
+
+// ── form builder (shared by module page and workflow inspector) ──
+function fieldHtml(it, value, opts = {}) {
+  const id = "f_" + (opts.prefix || "") + it.name;
+  const tags = [it.kind === "directory" ? "folder" : it.kind === "file" ? "file" : "",
+    it.is_output ? "output" : "", it.optional ? "optional" : "", it.flag === "ro" ? "read-only" : ""]
+    .filter(Boolean).map(t => `<span class="tag">${t}</span>`).join("");
+  let ctrl;
+  if (opts.linked) ctrl = `<div class="linked">← connected to <b>${esc(opts.linked)}</b></div>
+      <input data-sub="${esc(it.name)}" placeholder="path inside the connected folder (e.g. normal_barcodes.txt)" value="${esc(opts.subpath || "")}">`;
+  else if (it.kind === "parameter" && it.values.length)
+    ctrl = `<select id="${id}" data-name="${esc(it.name)}">${it.values.map(v =>
+      `<option ${String(value ?? it.default) === v ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
+  else if (it.kind === "parameter")
+    ctrl = `<input id="${id}" data-name="${esc(it.name)}" value="${esc(value ?? it.default ?? "")}" placeholder="${it.optional ? "empty = not used" : ""}">`;
+  else
+    ctrl = `<div class="path-input"><input id="${id}" data-name="${esc(it.name)}" class="mono" value="${esc(value ?? "")}"
+      placeholder="${it.is_output ? "automatic if empty" : it.optional ? "empty = not used" : "path"}">
+      <button class="ghost" data-pick="${it.kind === "file" ? "file" : "dir"}" data-for="${id}">Browse</button></div>`;
+  return `<div class="field"><label for="${id}">${esc(it.name)}${tags}</label>${ctrl}
+    ${it.description ? `<div class="help">${esc(it.description)}</div>` : ""}</div>`;
+}
+function bindPickers(root) {
+  $$("[data-pick]", root).forEach(b => b.onclick = async () => {
+    const inp = $("#" + b.dataset.for);
+    const v = await pickPath(b.dataset.pick, inp.value);
+    if (v) { inp.value = v; inp.dispatchEvent(new Event("change", { bubbles: true })); }
+  });
+}
+const collectValues = root => Object.fromEntries($$("[data-name]", root).map(i => [i.dataset.name, i.value.trim()]));
+
+// ── module catalog ──
+async function loadModules() {
+  MODULES = await api("/api/modules");
+  renderModuleList(); renderPalette();
+}
+function grouped(filter = "") {
+  const g = {};
+  for (const m of MODULES) {
+    if (filter && !(m.name + " " + (m.description || "")).toLowerCase().includes(filter)) continue;
+    (g[m.group_title] ||= []).push(m);
+  }
+  return g;
+}
+function renderModuleList() {
+  const f = $("#module-search").value.toLowerCase();
+  $("#module-list").innerHTML = Object.entries(grouped(f)).map(([g, ms]) => `<div class="group">
+    <div class="group-title">${esc(g)}</div>${ms.map(m => `<div class="mod" data-id="${esc(m.id)}"
+      title="${m.image_present ? "image available" : imageNote(m)}">
+      <span class="dot ${m.image_present ? "" : "missing"}"></span>${esc(m.name)}</div>`).join("")}</div>`).join("");
+  $$("#module-list .mod").forEach(d => d.onclick = () => showModule(d.dataset.id));
+}
+$("#module-search").oninput = renderModuleList;
+$("#bala-upload").onchange = async e => {
+  const fd = new FormData(); fd.append("bala", e.target.files[0]);
+  try { const r = await api("/api/modules", { method: "POST", body: fd }); await loadModules(); showModule(r.id); }
+  catch (err) { toast(err.message, true); }
+};
+function showModule(id) {
+  const m = modById(id);
+  $$("#module-list .mod").forEach(d => d.classList.toggle("active", d.dataset.id === id));
+  const el = $("#module-detail");
+  if (m.error) { el.innerHTML = `<h2>${esc(m.name)}</h2><p class="warn">${esc(m.error)}</p>`; return; }
+  const ins = m.items.filter(i => i.kind !== "parameter" && i.name !== "workdir" && !i.is_output);
+  const outs = outputsOf(m);
+  el.innerHTML = `<h2>${esc(m.name)}</h2><p class="desc">${esc(m.description)}</p>
+    <div class="meta"><span class="mono">${esc(m.image)}</span><span class="mono">${esc(m.script)}</span>
+      ${m.image_present ? "" : `<span class="warn">${imageNote(m)}</span>`}</div>
+    ${m.warnings.length ? `<div class="meta warn">${m.warnings.map(esc).join(" · ")}</div>` : ""}
+    <div class="form-section">Inputs</div>${ins.map(i => fieldHtml(i)).join("") || '<div class="help">—</div>'}
+    <div class="form-section">Parameters</div>${paramsOf(m).map(i => fieldHtml(i)).join("") || '<div class="help">—</div>'}
+    <div class="form-section">Outputs</div>${outs.map(i => fieldHtml(i)).join("") || '<div class="help">—</div>'}
+    <div class="actions"><button class="primary" id="mod-run">▶ Run</button>
+      <button class="ghost" id="mod-add-wf">Add to workflow</button>
+      <a class="btn ghost" href="/api/modules/export?id=${encodeURIComponent(id)}">Export front ends (Nextflow, Galaxy, …)</a></div>`;
+  bindPickers(el);
+  $("#mod-run").onclick = async () => {
+    try { const j = await post("/api/run", { module: id, values: collectValues(el) }); toast("Job started: " + j.id); showTab("jobs"); showJob(j.id); }
+    catch (err) { toast(err.message, true); }
+  };
+  $("#mod-add-wf").onclick = () => { showTab("workflow"); addNode(id, 120 + Math.random() * 200, 80 + Math.random() * 200); };
+}
+
+// ── workflow editor ──
+const editor = new Drawflow($("#drawflow"));
+editor.reroute = true;
+editor.start();
+function nodeHtml(m, label) {
+  return `<div class="node-box"><div class="node-head"><span>${esc(label || m.name)}</span><span class="st"></span></div>
+    <div class="ports"><div class="ins">${inputsOf(m).map(i => `<span>${esc(i.name)}</span>`).join("")}</div>
+    <div class="outs">${outputsOf(m).map(i => `<span>${esc(i.name)}</span>`).join("")}</div></div></div>`;
+}
+function addNode(moduleId, x, y, values = {}, subpaths = {}, label = "") {
+  const m = modById(moduleId);
+  if (!m) { toast("module not found: " + moduleId, true); return null; }
+  return editor.addNode(m.name, inputsOf(m).length, outputsOf(m).length, x, y, "",
+    { module: moduleId, values, subpaths, label: label || m.name }, nodeHtml(m, label));
+}
+function renderPalette() {
+  $("#palette").innerHTML = Object.entries(grouped()).map(([g, ms]) => `<div class="group"><div class="group-title">${esc(g)}</div>
+    ${ms.filter(m => !m.error).map(m => `<div class="mod" draggable="true" data-id="${esc(m.id)}">
+      <span class="dot ${m.image_present ? "" : "missing"}"></span>${esc(m.name)}</div>`).join("")}</div>`).join("");
+  $$("#palette .mod").forEach(d => {
+    d.ondragstart = e => e.dataTransfer.setData("module", d.dataset.id);
+    d.onclick = () => addNode(d.dataset.id, 80 + Math.random() * 300, 60 + Math.random() * 250);
+  });
+}
+$("#drawflow").ondragover = e => e.preventDefault();
+$("#drawflow").ondrop = e => {
+  e.preventDefault();
+  const id = e.dataTransfer.getData("module"); if (!id) return;
+  const r = editor.precanvas.getBoundingClientRect();
+  const z = editor.zoom;
+  addNode(id, (e.clientX - r.left) / z, (e.clientY - r.top) / z);
+};
+
+function linkInfo(nodeId) {
+  // which input ports of nodeId are connected, and to what
+  const n = editor.getNodeFromId(nodeId), m = modById(n.data.module), res = {};
+  inputsOf(m).forEach((it, k) => {
+    const c = n.inputs["input_" + (k + 1)]?.connections?.[0];
+    if (c) {
+      const src = editor.getNodeFromId(c.node), sm = modById(src.data.module);
+      const port = outputsOf(sm)[parseInt(c.input.split("_")[1]) - 1];
+      res[it.name] = { node: c.node, port: port?.name, text: `${src.data.label}.${port?.name}` };
+    }
+  });
+  return res;
+}
+let inspected = null;
+editor.on("nodeSelected", id => showInspector(id));
+editor.on("nodeUnselected", () => { saveInspector(); inspected = null; $("#inspector").innerHTML = '<div class="empty">Select a node to set its parameters and paths.</div>'; });
+editor.on("connectionCreated", () => inspected && showInspector(inspected));
+editor.on("connectionRemoved", () => inspected && showInspector(inspected));
+editor.on("nodeRemoved", id => { if (String(inspected) === String(id)) inspected = null; });
+
+function showInspector(id) {
+  saveInspector();
+  inspected = id;
+  const n = editor.getNodeFromId(id), m = modById(n.data.module), links = linkInfo(id), el = $("#inspector");
+  const v = n.data.values || {}, sp = n.data.subpaths || {};
+  el.innerHTML = `<h3>${esc(m.name)}</h3><p class="help">${esc(m.description)}</p>
+    <div class="field"><label>Etichetta</label><input id="node-label" value="${esc(n.data.label)}"></div>
+    <div class="form-section">Inputs</div>
+    ${inputsOf(m).map(i => fieldHtml(i, v[i.name], { prefix: "n_", linked: links[i.name]?.text, subpath: sp[i.name] })).join("") || "—"}
+    <div class="form-section">Parameters</div>${paramsOf(m).map(i => fieldHtml(i, v[i.name], { prefix: "n_" })).join("") || "—"}
+    <div class="form-section">Outputs</div>${outputsOf(m).map(i => fieldHtml(i, v[i.name], { prefix: "n_" })).join("") || "—"}`;
+  bindPickers(el);
+  el.oninput = el.onchange = () => saveInspector();
+}
+function saveInspector() {
+  if (!inspected) return;
+  const n = editor.getNodeFromId(inspected); if (!n) return;
+  const el = $("#inspector");
+  const values = collectValues(el);
+  const subpaths = Object.fromEntries($$("[data-sub]", el).map(i => [i.dataset.sub, i.value.trim()]));
+  const label = $("#node-label", el)?.value || n.data.label;
+  editor.updateNodeDataFromId(inspected, { ...n.data, values, subpaths, label });
+  const head = $(`#node-${inspected} .node-head span`); if (head) head.textContent = label;
+}
+
+function exportWorkflow() {
+  saveInspector();
+  const data = editor.export().drawflow.Home.data, nodes = [], edges = [];
+  for (const [id, n] of Object.entries(data)) {
+    const m = modById(n.data.module);
+    nodes.push({ id: "n" + id, module: n.data.module, label: n.data.label, values: n.data.values || {}, x: n.pos_x, y: n.pos_y });
+    inputsOf(m).forEach((it, k) => {
+      for (const c of n.inputs["input_" + (k + 1)]?.connections || []) {
+        const sm = modById(data[c.node].data.module);
+        edges.push({ from: "n" + c.node, from_port: outputsOf(sm)[parseInt(c.input.split("_")[1]) - 1].name,
+          to: "n" + id, to_port: it.name, subpath: (n.data.subpaths || {})[it.name] || "" });
+      }
+    });
+  }
+  return { name: $("#wf-name").value.trim() || "workflow", nodes, edges };
+}
+function importWorkflow(wf) {
+  editor.clear(); inspected = null;
+  $("#wf-name").value = wf.name || "workflow";
+  const map = {};
+  wf.nodes.forEach((n, k) => {
+    const sub = Object.fromEntries((wf.edges || []).filter(e => e.to === n.id).map(e => [e.to_port, e.subpath || ""]));
+    map[n.id] = addNode(n.module, n.x ?? 60 + k * 320, n.y ?? 120, n.values || {}, sub, n.label);
+  });
+  for (const e of wf.edges || []) {
+    const fm = modById(wf.nodes.find(n => n.id === e.from).module), tm = modById(wf.nodes.find(n => n.id === e.to).module);
+    const oi = outputsOf(fm).findIndex(i => i.name === e.from_port) + 1, ii = inputsOf(tm).findIndex(i => i.name === e.to_port) + 1;
+    if (oi && ii && map[e.from] && map[e.to]) editor.addConnection(map[e.from], map[e.to], "output_" + oi, "input_" + ii);
+  }
+  fitView();
+}
+function fitView() {
+  // zoom so that all nodes fit in the canvas
+  const nodes = Object.values(editor.export().drawflow.Home.data);
+  if (!nodes.length) return;
+  const w = Math.max(...nodes.map(n => n.pos_x)) + 300, h = Math.max(...nodes.map(n => n.pos_y)) + 200;
+  const box = $("#drawflow").getBoundingClientRect();
+  editor.zoom = Math.max(0.3, Math.min(1, box.width / w, box.height / h));
+  editor.canvas_x = 0; editor.canvas_y = 0;
+  editor.zoom_refresh();
+}
+async function loadWorkflowList() {
+  const l = await api("/api/workflows");
+  $("#wf-load").innerHTML = '<option value="">Load workflow…</option>' +
+    l.map(w => `<option value="${w.kind}/${esc(w.file)}">${w.kind === "example" ? "Example: " : ""}${esc(w.name)}</option>`).join("");
+}
+$("#wf-load").onchange = async e => {
+  if (!e.target.value) return;
+  try { importWorkflow(await api("/api/workflows/" + e.target.value)); } catch (err) { toast(err.message, true); }
+  e.target.value = "";
+};
+$("#wf-new").onclick = () => { editor.clear(); inspected = null; $("#wf-name").value = "new_workflow"; };
+$("#wf-save").onclick = async () => { await post("/api/workflows/save", exportWorkflow()); toast("Workflow saved"); loadWorkflowList(); };
+$("#wf-run").onclick = async () => {
+  const wf = exportWorkflow();
+  if (!wf.nodes.length) return toast("The workflow is empty", true);
+  try { const j = await post("/api/workflows/run", wf); wfJob = j.id; toast("Workflow started: " + j.id); pollWfStatus(); }
+  catch (err) { toast(err.message, true); }
+};
+let wfJob = null;
+async function pollWfStatus() {
+  if (!wfJob) return;
+  const j = await api("/api/jobs/" + wfJob).catch(() => null);
+  if (!j) return;
+  for (const n of j.nodes) {
+    const st = $(`#node-${n.id.slice(1)} .node-head .st`);
+    if (st) { st.textContent = n.status; st.className = "st " + n.status; }
+  }
+  if (["running", "queued"].includes(j.status)) setTimeout(pollWfStatus, 2000);
+  else toast(`Workflow ${j.id}: ${j.status}`, j.status !== "done");
+}
+
+// ── data browser ──
+let fsCwd = null;
+async function fsOpen(path) {
+  const d = await api("/api/fs?path=" + encodeURIComponent(path)).catch(e => { toast(e.message, true); return null; });
+  if (!d) return;
+  fsCwd = d.path;
+  const root = [...ROOTS].sort((a, b) => b.path.length - a.path.length).find(r => d.path === r.path || d.path.startsWith(r.path + "/")) || { name: "data", path: DATA_ROOT };
+  const rel = d.path.slice(root.path.length).split("/").filter(Boolean);
+  $("#fs-roots").innerHTML = ROOTS.map(r => `<button class="ghost ${r.path === root.path ? "active" : ""}" data-p="${esc(r.path)}">${esc(r.name)}</button>`).join("");
+  $$("#fs-roots button").forEach(b => b.onclick = () => fsOpen(b.dataset.p));
+  $("#crumbs").innerHTML = `<a data-p="${esc(root.path)}">${esc(root.name)}</a>` + rel.map((p, k) =>
+    `<span>/</span><a data-p="${esc(root.path + "/" + rel.slice(0, k + 1).join("/"))}">${esc(p)}</a>`).join("");
+  ["#fs-mkdir", "#fs-up-files", "#fs-up-dir"].forEach(sel => { const el = $(sel); (el.closest("label") || el).classList.toggle("hidden", !d.writable); });
+  $$("#crumbs a").forEach(a => a.onclick = () => fsOpen(a.dataset.p));
+  $("#fs-body").innerHTML = (d.parent ? `<tr><td><a data-open="${esc(d.parent)}">⬑ ..</a></td><td></td><td></td><td></td></tr>` : "") +
+    d.entries.map(e => `<tr><td>${e.dir ? `<a data-open="${esc(e.path)}">📁 ${esc(e.name)}</a>` :
+      /\.(html?|png|jpe?g|svg|pdf|txt|tsv|csv|log)$/i.test(e.name) ? `<a href="/api/fs/view?path=${encodeURIComponent(e.path)}" target="_blank">📄 ${esc(e.name)}</a>` : "📄 " + esc(e.name)}</td>
+      <td>${e.dir ? "" : fmtSize(e.size)}</td><td>${fmtTime(e.mtime)}</td>
+      <td><a href="/api/fs/download?path=${encodeURIComponent(e.path)}">download</a></td></tr>`).join("") ||
+    '<tr><td colspan="4" class="empty">Empty folder. Upload files or folders with the buttons above.</td></tr>';
+  $$("#fs-body [data-open]").forEach(a => a.onclick = () => fsOpen(a.dataset.open));
+}
+$("#fs-mkdir").onclick = async () => {
+  const name = prompt("Name of the new folder"); if (!name) return;
+  const fd = new FormData(); fd.append("path", fsCwd + "/" + name);
+  await api("/api/fs/mkdir", { method: "POST", body: fd }); fsOpen(fsCwd);
+};
+function upload(files, withPaths) {
+  if (!files.length) return;
+  const fd = new FormData();
+  fd.append("dest", fsCwd);
+  fd.append("relpaths", JSON.stringify([...files].map(f => withPaths ? f.webkitRelativePath : f.name)));
+  for (const f of files) fd.append("files", f);
+  const bar = $("#upload-progress"), xhr = new XMLHttpRequest();
+  bar.classList.remove("hidden");
+  xhr.upload.onprogress = e => { const p = e.loaded / e.total * 100; $("div", bar).style.width = p + "%"; $("span", bar).textContent = `Uploading ${files.length} files… ${p.toFixed(0)}%`; };
+  xhr.onload = () => { bar.classList.add("hidden"); xhr.status < 300 ? toast(`${files.length} files uploaded`) : toast(xhr.responseText, true); fsOpen(fsCwd); };
+  xhr.onerror = () => { bar.classList.add("hidden"); toast("upload failed", true); };
+  xhr.open("POST", "/api/fs/upload"); xhr.send(fd);
+}
+$("#fs-up-files").onchange = e => { upload(e.target.files, false); e.target.value = ""; };
+$("#fs-up-dir").onchange = e => { upload(e.target.files, true); e.target.value = ""; };
+
+// ── jobs ──
+let jobShown = null, nodeShown = null, logOffset = 0, jobTimer = null, nodePinned = false;
+async function loadJobs() {
+  const jobs = await api("/api/jobs");
+  const running = jobs.filter(j => ["running", "queued"].includes(j.status)).length;
+  $("#running-badge").textContent = running; $("#running-badge").classList.toggle("hidden", !running);
+  $("#job-list").innerHTML = jobs.map(j => `<div class="job ${j.id === jobShown ? "active" : ""}" data-id="${j.id}">
+    <div class="name">${esc(j.name)} <span class="pill ${j.status}">${j.status}</span></div>
+    <div class="when">${j.kind === "workflow" ? "workflow · " : ""}${fmtTime(j.created)} · ${j.id}</div></div>`).join("") || '<div class="empty">No jobs yet.</div>';
+  $$("#job-list .job").forEach(d => d.onclick = () => showJob(d.dataset.id));
+}
+function selectNode(id) { nodeShown = id; logOffset = 0; const pre = $("#job-detail pre.log"); if (pre) pre.textContent = ""; }
+async function showJob(id) {
+  if (jobShown !== id) { jobShown = id; nodeShown = null; nodePinned = false; logOffset = 0; $("#job-detail").innerHTML = ""; }
+  clearTimeout(jobTimer);
+  const j = await api("/api/jobs/" + id);
+  const el = $("#job-detail");
+  if (!$("pre.log", el)) {
+    el.innerHTML = `<h2>${esc(j.name)}</h2><div class="meta"><span id="job-status"></span><span class="mono">${esc(j.run_dir)}</span></div>
+      <div class="actions" style="margin:0 0 8px"><button class="danger" id="job-cancel">Cancel</button>
+      <button class="ghost" id="job-open">Open results folder</button></div>
+      <div class="steps" id="job-steps"></div><div class="help" id="log-title"></div><pre class="log"></pre>`;
+    $("#job-cancel").onclick = () => post(`/api/jobs/${id}/cancel`, {});
+    $("#job-open").onclick = () => { showTab("data"); fsOpen(j.run_dir); };
+  }
+  // default log: the running node, else the last one that started
+  if (!nodePinned) {
+    const cur = j.nodes.find(n => n.status === "running") || [...j.nodes].reverse().find(n => n.started) || j.nodes[0];
+    if (cur && cur.id !== nodeShown) selectNode(cur.id);
+  }
+  $("#job-status").innerHTML = `<span class="pill ${j.status}">${j.status}</span>`;
+  $("#job-cancel").disabled = !["running", "queued"].includes(j.status);
+  $("#job-steps").innerHTML = j.nodes.map(n => `<div class="step ${n.id === nodeShown ? "sel" : ""}" data-node="${n.id}">
+    <span class="pill ${n.status}">${n.status}</span><b>${esc(n.label)}</b>
+    <span class="help">${n.started ? fmtTime(n.started) : ""}${n.ended ? " → " + fmtTime(n.ended) : ""}</span>
+    <span class="outs">${Object.entries(n.outputs || {}).map(([k, p]) => `<a data-open="${esc(p)}">📁 ${esc(k)}</a>`).join("")}</span></div>`).join("");
+  $$("#job-steps [data-open]").forEach(a => a.onclick = ev => { ev.stopPropagation(); showTab("data"); fsOpen(a.dataset.open); });
+  $$("#job-steps .step").forEach(d => d.onclick = () => { nodePinned = true; selectNode(d.dataset.node); showJob(id); });
+  const node = j.nodes.find(n => n.id === nodeShown);
+  $("#log-title").textContent = node ? `Log: ${node.label} (click a step to see its log)` : "";
+  if (nodeShown) {
+    const chunk = await api(`/api/jobs/${id}/log?node=${nodeShown}&offset=${logOffset}`);
+    if (chunk) {
+      const pre = $("pre.log", el), atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
+      pre.textContent += chunk; logOffset += new Blob([chunk]).size;
+      if (atBottom) pre.scrollTop = pre.scrollHeight;
+    }
+  }
+  loadJobs();
+  if (["running", "queued"].includes(j.status) && jobShown === id) jobTimer = setTimeout(() => showJob(id), 2000);
+}
+
+// ── users (admin) ──
+async function loadUsers() {
+  if (!ME.admin) return;
+  const users = await api("/api/admin/users");
+  const pending = users.filter(u => !u.is_active).length;
+  $("#pending-badge").textContent = pending; $("#pending-badge").classList.toggle("hidden", !pending);
+  if (!$("#tab-users").classList.contains("active")) return;
+  $("#users-body").innerHTML = users.map(u => `<tr>
+    <td><b>${esc(u.username)}</b><div class="help">${esc(u.full_name)}</div></td><td>${esc(u.email)}</td>
+    <td>${esc(u.note)}</td><td>${fmtTime(u.created)}</td>
+    <td><span class="pill ${u.is_active ? "done" : "queued"}">${u.is_superuser ? "admin" : u.is_active ? "active" : "pending"}</span></td>
+    <td style="white-space:nowrap">${u.username === ME.user ? "" : `
+      ${u.is_active ? `<button class="ghost" data-act="deactivate" data-id="${u.id}">Deactivate</button>`
+                    : `<button class="primary" data-act="approve" data-id="${u.id}">Approve</button>`}
+      <button class="ghost" data-act="${u.is_superuser ? "unadmin" : "admin"}" data-id="${u.id}">${u.is_superuser ? "Remove admin" : "Make admin"}</button>
+      <button class="danger" data-act="delete" data-id="${u.id}" data-name="${esc(u.username)}">${u.is_active ? "Delete" : "Reject"}</button>`}</td></tr>`).join("");
+  $$("#users-body [data-act]").forEach(b => b.onclick = async () => {
+    const id = b.dataset.id, act = b.dataset.act;
+    try {
+      if (act === "delete") {
+        if (!confirm(`Delete the account ${b.dataset.name}? Their files stay on disk.`)) return;
+        await api("/api/admin/users/" + id, { method: "DELETE" });
+      } else {
+        const body = { approve: { is_active: true }, deactivate: { is_active: false }, admin: { is_superuser: true }, unadmin: { is_superuser: false } }[act];
+        await post("/api/admin/users/" + id, body);
+      }
+      loadUsers();
+    } catch (err) { toast(err.message, true); }
+  });
+}
+$("#btn-logout").onclick = async () => { await fetch("/api/auth/logout", { method: "POST" }); location.href = "/login"; };
+$("#btn-password").onclick = () => { $("#pwd-msg").textContent = ""; $("#pwd-dialog").showModal(); };
+$("#pwd-cancel").onclick = () => $("#pwd-dialog").close();
+$("#pwd-form").onsubmit = async e => {
+  e.preventDefault();
+  try { await post("/api/me/password", { current: $("#pwd-cur").value, new: $("#pwd-new").value }); $("#pwd-dialog").close(); e.target.reset(); toast("Password updated"); }
+  catch (err) { $("#pwd-msg").textContent = err.message.replace(/^.*reason":"([^"]+).*$/, "$1"); }
+};
+
+// ── boot ──
+(async () => {
+  try {
+    const info = await api("/api/info");
+    ME = info; DATA_ROOT = info.data_root; HOME = info.home;
+    ROOTS = await api("/api/fs/roots");
+    $("#whoami").textContent = info.user + (info.admin ? " (admin)" : "");
+    $("#status").textContent = info.docker ? "" : "docker NOT reachable";
+    $("#tab-btn-users").classList.toggle("hidden", !info.admin);
+    $("#bala-upload-label").classList.toggle("hidden", !info.admin);
+    if (info.admin) { loadUsers(); setInterval(loadUsers, 15000); }
+    await loadModules(); await loadWorkflowList(); loadJobs();
+    setInterval(loadJobs, 5000);
+  } catch (e) { toast("Startup error: " + e.message, true); }
+})();

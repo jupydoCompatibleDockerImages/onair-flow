@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OnAir Flow · Sign in</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  body { align-items: center; justify-content: center; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 28px; width: min(400px, calc(100vw - 32px)); }
+  .card h1 { margin: 0 0 4px; font-size: 22px; } .card h1 span { color: var(--accent); }
+  .card p { color: var(--muted); margin: 0 0 18px; }
+  .card label { display: block; font-size: 13px; margin: 12px 0 4px; }
+  .card button { width: 100%; margin-top: 18px; padding: 9px; }
+  .switch { text-align: center; margin-top: 14px; font-size: 13px; } .switch a { color: var(--accent); cursor: pointer; }
+  .msg { margin-top: 12px; font-size: 13px; } .msg.err { color: var(--err); } .msg.ok { color: var(--ok); }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>OnAir <span>Flow</span></h1>
+
+  <form id="login">
+    <p>Sign in with your account.</p>
+    <label for="l-email">Email</label><input id="l-email" type="email" autocomplete="username" required>
+    <label for="l-pass">Password</label><input id="l-pass" type="password" autocomplete="current-password" required>
+    <button class="primary" type="submit">Sign in</button>
+    <div class="switch">No account yet? <a data-go="register">Request access</a></div>
+  </form>
+
+  <form id="register" class="hidden">
+    <p>Your request will be reviewed by an administrator.</p>
+    <label for="r-name">Full name</label><input id="r-name" required>
+    <label for="r-user">Username</label><input id="r-user" pattern="[a-z][a-z0-9_]{2,31}" title="3-32 characters: lowercase letters, digits or _" required>
+    <label for="r-email">Email</label><input id="r-email" type="email" autocomplete="username" required>
+    <label for="r-pass">Password (at least 10 characters)</label><input id="r-pass" type="password" minlength="10" autocomplete="new-password" required>
+    <label for="r-note">Group / reason for the request</label><input id="r-note">
+    <button class="primary" type="submit">Send request</button>
+    <div class="switch"><a data-go="login">Back to sign in</a></div>
+  </form>
+
+  <div id="msg" class="msg"></div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const msg = (t, ok) => { $("#msg").textContent = t; $("#msg").className = "msg " + (ok ? "ok" : "err"); };
+document.querySelectorAll("[data-go]").forEach(a => a.onclick = () => {
+  $("#login").classList.toggle("hidden", a.dataset.go !== "login");
+  $("#register").classList.toggle("hidden", a.dataset.go !== "register");
+  msg("");
+});
+const detail = async r => { try { const d = (await r.json()).detail; return typeof d === "string" ? d : d?.reason || JSON.stringify(d); } catch { return r.statusText; } };
+const ERR = { REGISTER_USER_ALREADY_EXISTS: "An account with this email already exists",
+              REGISTER_USERNAME_ALREADY_EXISTS: "Username already taken" };
+$("#login").onsubmit = async e => {
+  e.preventDefault();
+  const r = await fetch("/api/auth/login", { method: "POST", body: new URLSearchParams({ username: $("#l-email").value, password: $("#l-pass").value }) });
+  if (r.ok) location.href = "/"; else msg(await detail(r));
+};
+$("#register").onsubmit = async e => {
+  e.preventDefault();
+  const r = await fetch("/api/auth/register", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: $("#r-email").value, password: $("#r-pass").value, username: $("#r-user").value,
+                           full_name: $("#r-name").value, note: $("#r-note").value }) });
+  if (r.ok) { msg("Request sent. You will be able to sign in once an administrator approves it.", true); e.target.reset(); }
+  else { const d = await detail(r); msg(ERR[d] || d); }
+};
+</script>
+</body>
+</html>

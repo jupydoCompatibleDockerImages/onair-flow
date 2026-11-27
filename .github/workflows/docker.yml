@@ -1,0 +1,107 @@
+name: docker images
+
+# Builds the GUI and the module images and publishes them on GitHub Container Registry:
+#   ghcr.io/<owner>/onair-flow-gui, ghcr.io/<owner>/onair-decrypt, ghcr.io/<owner>/onair-scatomic,
+#   ghcr.io/<owner>/onair-cna (manual run only: its base image is ~5 GB)
+# Tags: "latest" on main, "X.Y.Z" / "X.Y" on version tags vX.Y.Z, "sha-<commit>" always.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      build_cna:
+        description: "Also build onair-cna (downloads the 5 GB toolEval base image)"
+        type: boolean
+        default: false
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: onair-flow-gui
+            context: .
+            dockerfile: gui/Dockerfile
+          - name: onair-decrypt
+            context: modules/decrypt
+            dockerfile: modules/decrypt/Dockerfile
+          - name: onair-scatomic
+            context: modules/scatomic
+            dockerfile: modules/scatomic/Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space (scATOMIC base image is large)
+        if: matrix.name == 'onair-scatomic'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.name }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha
+            type=ref,event=pr
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  cna:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_cna
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache && df -h /
+      - name: Load the toolEval base image (jupyter-r-bioinfo:final)
+        run: |
+          base=https://media.githubusercontent.com/media/onAir-CNA/toolEval/main/docker_image_parts
+          for a in a b c; do for b in {a..z}; do
+            curl -sfL "$base/jupyter-r-bioinfo-final.tar.gz.part_$a$b" || break 2
+          done; done | docker load
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push onair-cna
+        run: |
+          img=${{ env.REGISTRY }}/${{ github.repository_owner }}/onair-cna
+          img=${img,,}
+          docker build -t "$img:latest" -t "$img:sha-${GITHUB_SHA::7}" modules/cna
+          docker push --all-tags "$img"

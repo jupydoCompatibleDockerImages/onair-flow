@@ -1,0 +1,56 @@
+[research]
+name=arc_count
+description=cellranger-arc count on one 10x Multiome sample (ATAC + gene expression). Produces the ATAC fragment file and the RNA count matrix used by the phenotype and CNA modules. Needs about 64 GB RAM and 16 cores for a full-size sample.
+#
+[run]
+command=docker run --rm
+script=bash /opt/arc/arc_count.sh
+image=onair/arc-count:0.1
+usage=<fastqdir> <referencedir> <outdir> <sample_id> <atac_prefix> <rna_prefix> <threads> <memory_gb>
+#
+[directory]
+name=workdir
+description=Working folder
+flag=io
+mount=/workDir
+#
+[directory]
+name=fastqdir
+description=Folder with the ATAC (R1, R2, R3) and RNA (R1, R2) FASTQ files of the sample
+flag=ro
+mount=/fastq
+#
+[directory]
+name=referencedir
+description=cellranger-arc reference (e.g. refdata-cellranger-arc-GRCh38-2020-A-2.0.0)
+flag=ro
+mount=/ref
+#
+[directory]
+name=outdir
+description=Selected outputs: atac_fragments.tsv.gz(.tbi), filtered_feature_bc_matrix/, barcodes.tsv, summary.csv, web_summary.html
+flag=out
+mount=/out
+#
+[parameter]
+name=sample_id
+description=Sample name used for the output
+default=sample
+#
+[parameter]
+name=atac_prefix
+description=FASTQ prefix of the ATAC library (part before _S1_L001_R1_001.fastq.gz)
+#
+[parameter]
+name=rna_prefix
+description=FASTQ prefix of the gene expression library
+#
+[parameter]
+name=threads
+description=Number of cores
+default=16
+#
+[parameter]
+name=memory_gb
+description=Memory available to cellranger-arc (GB)
+default=64

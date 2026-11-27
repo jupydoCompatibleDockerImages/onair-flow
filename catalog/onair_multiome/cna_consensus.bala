@@ -1,0 +1,79 @@
+[research]
+name=cna_consensus
+description=Copy-number alterations from scATAC fragments with AtaCNV, epiAneufinder and CONGASp (1 Mb bins, hg38). Each tool is re-run on bootstrap subsamples of the fragments to measure its robustness; the per-cell calls are then combined into a robustness-weighted consensus. Returns every tool result, the robustness ranking, the consensus (per cell, per bin, per chromosome arm) and an HTML report.
+#
+[run]
+command=docker run --rm
+script=bash /opt/cna/run_cna.sh
+image=onair/cna:0.1
+usage=<inputdir> <outdir> <fragments> <barcodes> <normal_barcodes> <tools> <n_boot> <boot_fraction> <threads> <gain_thr> <loss_thr> <min_cell_frac>
+#
+[directory]
+name=workdir
+description=Working folder (logs of each run)
+flag=io
+mount=/workDir
+#
+[directory]
+name=inputdir
+description=Folder with the ATAC fragment file (+ .tbi) and the cell barcodes, e.g. the cellranger-arc outs folder
+flag=ro
+mount=/in
+#
+[directory]
+name=outdir
+description=Results: report.html, consensus_*.tsv, robustness_*.tsv, tools/<tool>/...
+flag=out
+mount=/out
+#
+[file]
+name=normal_barcodes
+description=Optional list of normal (non-tumour) cell barcodes, one per line, used as diploid reference by AtaCNV (e.g. normal_barcodes.txt from scATOMIC)
+flag=ro
+optional=true
+#
+[parameter]
+name=fragments
+description=Fragment file name inside inputdir
+default=atac_fragments.tsv.gz
+#
+[parameter]
+name=barcodes
+description=Cell barcode file name inside inputdir (10x barcodes.tsv[.gz] or a plain list)
+default=barcodes.tsv
+#
+[parameter]
+name=tools
+description=Comma-separated tools to run
+values="atacnv,epianeufinder,congas","atacnv,epianeufinder","atacnv,congas","atacnv"
+default=atacnv,epianeufinder,congas
+#
+[parameter]
+name=n_boot
+description=Number of bootstrap replicates per tool (0 = no robustness analysis, equal-weight consensus)
+default=10
+#
+[parameter]
+name=boot_fraction
+description=Fraction of fragments kept in each bootstrap replicate
+default=0.8
+#
+[parameter]
+name=threads
+description=Number of cores
+default=8
+#
+[parameter]
+name=gain_thr
+description=AtaCNV copy-ratio threshold above which a bin is called a gain
+default=1.05
+#
+[parameter]
+name=loss_thr
+description=AtaCNV copy-ratio threshold below which a bin is called a loss
+default=0.95
+#
+[parameter]
+name=min_cell_frac
+description=Minimum fraction of cells carrying an alteration for a bin/arm to be called altered at sample level
+default=0.3

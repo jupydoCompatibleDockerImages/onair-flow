@@ -1,0 +1,42 @@
+[research]
+name=scatomic
+description=Cell phenotype prediction from scRNA-seq with scATOMIC: cell type and malignant / non-malignant label for every cell. Outputs annotations.tsv plus normal_barcodes.txt and tumor_barcodes.txt, ready to be used as reference by the CNA module.
+#
+[run]
+command=docker run --rm
+script=Rscript /opt/scatomic/run_scatomic.R
+image=onair/scatomic:0.1
+usage=<inputdir> <outdir> <matrix> <min_genes> <threads>
+#
+[directory]
+name=workdir
+description=Working folder
+flag=io
+mount=/workDir
+#
+[directory]
+name=inputdir
+description=Folder containing the 10x RNA matrix (e.g. the cellranger-arc outs folder)
+flag=ro
+mount=/in
+#
+[directory]
+name=outdir
+description=annotations.tsv, normal_barcodes.txt, tumor_barcodes.txt, summary.tsv
+flag=out
+mount=/out
+#
+[parameter]
+name=matrix
+description=Name of the 10x matrix inside inputdir: a folder (matrix.mtx + features + barcodes) or an .h5 file
+default=filtered_feature_bc_matrix
+#
+[parameter]
+name=min_genes
+description=Minimum number of detected genes for a cell to be classified
+default=200
+#
+[parameter]
+name=threads
+description=Number of cores
+default=4

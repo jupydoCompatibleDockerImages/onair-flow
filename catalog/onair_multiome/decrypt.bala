@@ -1,0 +1,37 @@
+[research]
+name=decrypt
+description=Optional first step for data from EGA: decrypts every Crypt4GH-encrypted file (*.c4gh) of a folder with your private key. Skip it if your FASTQ files are not encrypted.
+#
+[run]
+command=docker run --rm
+script=sh /opt/decrypt/decrypt.sh
+image=onair/decrypt:0.1
+usage=<inputdir> <outdir> <secret_key> <passphrase_file>
+#
+[directory]
+name=workdir
+description=Working folder
+flag=io
+mount=/workDir
+#
+[directory]
+name=inputdir
+description=Folder with the *.c4gh files
+flag=ro
+mount=/in
+#
+[directory]
+name=outdir
+description=Decrypted files (same names without .c4gh)
+flag=out
+mount=/out
+#
+[file]
+name=secret_key
+description=Crypt4GH private key
+flag=ro
+#
+[file]
+name=passphrase_file
+description=Text file containing the passphrase of the private key
+flag=ro

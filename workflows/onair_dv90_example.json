@@ -1,0 +1,15 @@
+{
+  "name": "OnAir · DV90 example (phenotype + CNA consensus)",
+  "description": "scATOMIC on the RNA matrix, then AtaCNV/epiAneufinder/CONGASp with bootstrap and consensus on the ATAC fragments of a DV90 subset.",
+  "nodes": [
+    {"id": "n1", "module": "onair_multiome/scatomic", "label": "phenotype (scATOMIC)", "x": 60, "y": 60,
+     "values": {"inputdir": "$DATA/examples/onair_dv90/rna", "matrix": "filtered_feature_bc_matrix", "min_genes": "200", "threads": "4"}},
+    {"id": "n2", "module": "onair_multiome/cna_consensus", "label": "CNA consensus", "x": 460, "y": 140,
+     "values": {"inputdir": "$DATA/examples/onair_dv90/atac", "fragments": "atac_fragments.tsv.gz", "barcodes": "barcodes.tsv",
+                "tools": "atacnv,epianeufinder,congas", "n_boot": "5", "boot_fraction": "0.8", "threads": "8",
+                "gain_thr": "1.05", "loss_thr": "0.95", "min_cell_frac": "0.3"}}
+  ],
+  "edges": [
+    {"from": "n1", "from_port": "outdir", "to": "n2", "to_port": "normal_barcodes", "subpath": "normal_barcodes.txt"}
+  ]
+}

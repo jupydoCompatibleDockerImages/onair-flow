@@ -1,0 +1,51 @@
+[research]
+description=Converts single-cell expression matrices between sparse formats (.h5, .mtx) and dense formats (.csv, .tsv, .txt), auto-detecting direction from input/output file extensions.
+name=matrix_reshaper
+#
+[run]
+command=docker run --rm
+script= bash /home/start.sh
+#image= ghcr.io/reproduciblebioinformatics/rCASC2-matrix_reshaper-v2:latest
+image= rcasc2/matrix_reshaper:local
+usage= <outDir> <input_file> <output_file> <separator> <max_memory> <threads> <quiet>
+
+[directory]
+name=workDir
+description=indicating the working folder
+flag=io
+mount=/workDir
+
+[directory]
+name=outDir
+description=indicating the folder where results will be written
+mount=/results
+flag=out
+
+[file]
+name=input_file
+flag=cp
+description=Path to the input expression matrix file (.h5, .mtx, .csv, .tsv, .txt). For .mtx files, associated barcode and feature tsv files are automatically read from the same folder.
+
+[parameter]
+name=output_file
+description=Path for the output expression matrix file (.csv, .tsv, .txt, or .mtx). When writing a .mtx file, associated barcodes.tsv and features.tsv files are automatically generated in the same target folder.
+
+[parameter]
+name=separator
+values=',',';','\t','tab'
+description = File separator (use "," or ";" for CSV, "\t" ora "tab" for TSV)
+
+[parameter]
+name = max_memory
+value = 16
+description = Maximum amount of memory (RAM) that Cell Ranger is allowed to use.
+
+[parameter]
+name = threads
+value = 10
+description = a number indicating the number of cores to be used from the application
+
+[parameter]
+name = quiet
+values = false,true
+description = Set to "true" to suppress tool processing messages, set to "false" to keep verbose logging enabled.

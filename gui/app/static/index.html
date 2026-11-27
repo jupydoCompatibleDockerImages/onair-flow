@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OnAir Flow</title>
+<link rel="stylesheet" href="/static/vendor/drawflow.min.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">OnAir <span>Flow</span></div>
+  <nav id="tabs">
+    <button data-tab="modules" class="active">Modules</button>
+    <button data-tab="workflow">Workflow</button>
+    <button data-tab="data">Data</button>
+    <button data-tab="jobs">Job <span id="running-badge" class="badge hidden">0</span></button>
+    <button data-tab="users" class="hidden" id="tab-btn-users">Users <span id="pending-badge" class="badge hidden">0</span></button>
+  </nav>
+  <div id="status" class="status"></div>
+  <div class="usermenu"><span id="whoami"></span>
+    <button class="ghost" id="btn-password">Change password</button>
+    <button class="ghost" id="btn-logout">Sign out</button></div>
+</header>
+
+<main>
+  <!-- MODULES -->
+  <section id="tab-modules" class="tab active">
+    <aside class="sidebar">
+      <input id="module-search" type="search" placeholder="Search modules…">
+      <div id="module-list"></div>
+      <label class="upload-bala hidden" id="bala-upload-label">+ Upload a .bala<input type="file" id="bala-upload" accept=".bala" hidden></label>
+    </aside>
+    <div class="content" id="module-detail">
+      <div class="empty">Pick a module on the left to configure and run it.</div>
+    </div>
+  </section>
+
+  <!-- WORKFLOW -->
+  <section id="tab-workflow" class="tab">
+    <aside class="sidebar">
+      <div class="hint">Drag a module onto the canvas (or click it). Connect an <b>output</b> (right side) to an <b>input</b> (left side).</div>
+      <div id="palette"></div>
+    </aside>
+    <div class="wf-main">
+      <div class="toolbar">
+        <input id="wf-name" value="new_workflow" title="Workflow name">
+        <select id="wf-load"><option value="">Load workflow…</option></select>
+        <button id="wf-new" class="ghost">New</button>
+        <button id="wf-save" class="ghost">Save</button>
+        <button id="wf-run" class="primary">▶ Run workflow</button>
+      </div>
+      <div id="drawflow"></div>
+    </div>
+    <aside class="inspector" id="inspector">
+      <div class="empty">Select a node to set its parameters and paths.</div>
+    </aside>
+  </section>
+
+  <!-- DATA -->
+  <section id="tab-data" class="tab">
+    <div class="content wide">
+      <div class="toolbar"><div id="fs-roots" class="roots"></div></div>
+      <div class="toolbar">
+        <div id="crumbs" class="crumbs"></div>
+        <span class="spacer"></span>
+        <button id="fs-mkdir" class="ghost">New folder</button>
+        <label class="btn ghost">Upload files<input type="file" id="fs-up-files" multiple hidden></label>
+        <label class="btn primary">Upload folder<input type="file" id="fs-up-dir" webkitdirectory multiple hidden></label>
+      </div>
+      <div id="upload-progress" class="progress hidden"><div></div><span></span></div>
+      <table class="files"><thead><tr><th>Name</th><th>Size</th><th>Modified</th><th></th></tr></thead>
+        <tbody id="fs-body"></tbody></table>
+    </div>
+  </section>
+
+  <!-- JOBS -->
+  <section id="tab-jobs" class="tab">
+    <aside class="sidebar"><div id="job-list"></div></aside>
+    <div class="content" id="job-detail"><div class="empty">No job selected.</div></div>
+  </section>
+  <!-- USERS (admin) -->
+  <section id="tab-users" class="tab">
+    <div class="content wide">
+      <h2>Users</h2>
+      <p class="desc">New sign-ups stay pending until an administrator approves them.</p>
+      <table class="files"><thead><tr><th>User</th><th>Email</th><th>Group / reason</th><th>Requested</th><th>Status</th><th></th></tr></thead>
+        <tbody id="users-body"></tbody></table>
+    </div>
+  </section>
+</main>
+
+<!-- change password -->
+<dialog id="pwd-dialog">
+  <form id="pwd-form" class="picker-list" style="height:auto;padding:18px">
+    <b>Change password</b>
+    <label>Current password<input type="password" id="pwd-cur" autocomplete="current-password" required></label>
+    <label>New password (at least 10 characters)<input type="password" id="pwd-new" minlength="10" autocomplete="new-password" required></label>
+    <div class="actions"><span class="spacer"></span><button type="button" class="ghost" id="pwd-cancel">Cancel</button><button class="primary">Save</button></div>
+    <div id="pwd-msg" class="help"></div>
+  </form>
+</dialog>
+
+<!-- path picker -->
+<dialog id="picker">
+  <div class="picker-head"><b id="picker-title">Choose</b><span id="picker-path" class="mono"></span></div>
+  <div id="picker-list" class="picker-list"></div>
+  <div class="picker-foot">
+    <button id="picker-up" class="ghost">↑ Up</button>
+    <span class="spacer"></span>
+    <button id="picker-cancel" class="ghost">Cancel</button>
+    <button id="picker-choose" class="primary">Use this folder</button>
+  </div>
+</dialog>
+
+<script src="/static/vendor/drawflow.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

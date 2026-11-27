@@ -1,0 +1,6 @@
+onair.env
+__pycache__/
+*.pyc
+# example data is installed by install.sh, not versioned
+examples/onair_dv90/
+site/site.env
