@@ -40,3 +40,22 @@ default=200
 name=threads
 description=Number of cores
 default=4
+
+#
+[output]
+name=annotations
+path=annotations.tsv
+format=tsv
+description=scATOMIC prediction for every cell (cell type, malignant / non-malignant)
+#
+[output]
+name=normal_cells
+path=normal_barcodes.txt
+format=barcodes
+description=Barcodes of the non-malignant cells (CNA reference)
+#
+[output]
+name=tumor_cells
+path=tumor_barcodes.txt
+format=barcodes
+description=Barcodes of the malignant cells

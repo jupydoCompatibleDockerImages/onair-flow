@@ -6,7 +6,7 @@ description=Optional first step for data from EGA: decrypts every Crypt4GH-encry
 command=docker run --rm
 script=sh /opt/decrypt/decrypt.sh
 image=onair/decrypt:0.1
-usage=<inputdir> <outdir> <secret_key> <passphrase_file>
+usage=<inputdir> <outdir> <secret_key> <passphrase_file> <files>
 #
 [directory]
 name=workdir
@@ -35,3 +35,8 @@ flag=ro
 name=passphrase_file
 description=Text file containing the passphrase of the private key
 flag=ro
+#
+[parameter]
+name=files
+description=Which encrypted files to decrypt (glob on the file name, e.g. *1015-02_1_1_* or *{sample}* in a batch). Use * for all
+default=*

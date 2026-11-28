@@ -4,11 +4,22 @@
 Follows the Baryon semantics (github.com/Fairflow-BioinformaticsFramework/baryonlang):
 names lowercased, workdir mandatory (a numbered scratch dir is created inside it),
 [file] copied into the scratch dir unless flag=ro / copy=false, optional items take "dummy".
-Unknown keywords are kept but ignored. Parsing is lenient (warnings instead of errors) so that
+Unknown keywords are kept but ignored.
+
+Extension (onair-flow): [output] sections declare the files a module produces, so that workflows can
+connect a specific file instead of a whole folder. The name can be
+  path=      a template resolved before the run: constants, <param> values, the basename of a
+             <file>/<directory> input, and the functions basename(), stem(), ext(),
+             e.g. path=<stem(matrix_path)>_DE.txt
+  pattern=   a glob evaluated on the produced files, e.g. pattern=*.genes.results
+  regex=     a regular expression on the paths relative to the output directory
+with multiple=true for a collection (otherwise exactly one file must match). Baryon ignores
+unknown sections, so these .bala files still work with the standard generators. Parsing is lenient (warnings instead of errors) so that
 .bala files written for older Baryon versions still load.
 """
 from __future__ import annotations
 
+import glob
 import re
 import shutil
 from dataclasses import dataclass, field
@@ -24,7 +35,7 @@ class BalaError(Exception):
 
 @dataclass
 class Item:
-    kind: str                     # file | directory | parameter
+    kind: str                     # file | directory | parameter | output
     name: str
     description: str = ""
     flag: str = ""
@@ -34,15 +45,26 @@ class Item:
     quote: bool = False
     default: str = ""
     values: list[str] = field(default_factory=list)
+    # [output] only
+    directory: str = ""
+    path: str = ""
+    pattern: str = ""
+    regex: str = ""
+    multiple: bool = False
+    format: str = ""              # also allowed on [file]: expected file type, used to check connections
 
     @property
     def is_input(self) -> bool:
+        if self.kind == "output":
+            return False
         if self.kind == "file":
             return True
         return self.kind == "directory" and self.name != "workdir" and self.flag in ("in", "ro", "io", "")
 
     @property
     def is_output(self) -> bool:
+        if self.kind == "output":
+            return True
         return self.kind == "directory" and self.name != "workdir" and (self.flag in ("out", "io") or self.name == "outdir")
 
 
@@ -118,7 +140,7 @@ def parse(text: str, source: str = "") -> Bala:
 
     items: list[Item] = []
     for kind, s in sections:
-        if kind not in ("file", "directory", "parameter"):
+        if kind not in ("file", "directory", "parameter", "output"):
             continue
         name = s.get("name", "").strip().lower()
         if not name:
@@ -136,7 +158,14 @@ def parse(text: str, source: str = "") -> Bala:
             quote=s.get("quote", "").strip().lower() in TRUE,
             default=_unquote(s.get("default", s.get("value", ""))),
             values=_split_values(s.get("values", "")),
+            directory=s.get("directory", "outdir").strip().lower(),
+            path=s.get("path", "").strip(), pattern=s.get("pattern", "").strip(), regex=s.get("regex", "").strip(),
+            multiple=s.get("multiple", "").strip().lower() in TRUE,
+            format=s.get("format", "").strip().lower(),
         )
+        if kind == "output" and sum(bool(x) for x in (it.path, it.pattern, it.regex)) != 1:
+            warnings.append(f"[output] '{name}' needs exactly one of path=, pattern=, regex= (ignored)")
+            continue
         if kind == "directory" and not it.mount:
             it.mount = f"/{name}"
             warnings.append(f"directory '{name}' has no mount, using {it.mount}")
@@ -152,6 +181,20 @@ def parse(text: str, source: str = "") -> Bala:
                              description="working directory (added automatically)"))
         warnings.append("no workdir declared, one is added at /workDir")
 
+    for it in items:
+        if it.kind == "output":
+            d = next((i for i in items if i.name == it.directory and i.kind == "directory"), None)
+            if d is None:
+                warnings.append(f"[output] '{it.name}': directory '{it.directory}' is not declared")
+            for ph in re.findall(r"(?<!\?P)<(?:\w+\()?(\w+)\)?>", it.path + it.pattern + it.regex):
+                if not any(i.name == ph.lower() and i.kind != "output" for i in items):
+                    warnings.append(f"[output] '{it.name}': placeholder <{ph}> has no matching section")
+            if it.regex:
+                try:
+                    re.compile(it.regex)
+                except re.error as e:
+                    warnings.append(f"[output] '{it.name}': invalid regex ({e})")
+
     usage = run.get("usage", "")
     for ph in re.findall(r"<([^>]+)>", usage + " " + run["command"]):
         if not any(i.name == ph.lower() for i in items):
@@ -163,6 +206,15 @@ def parse(text: str, source: str = "") -> Bala:
         command=run["command"].strip(), script=run["script"].strip(), image=run["image"].strip(),
         usage=usage, items=items, warnings=warnings, source=source,
     )
+
+
+def split_args(template: str) -> list[str]:
+    """Split on whitespace; "..." or '...' keeps spaces in one argument. Backslashes stay as written
+    (no shell parsing), so values like \\t reach the script unchanged."""
+    out = []
+    for m in re.finditer(r'(?:"[^"]*"|\'[^\']*\'|[^\s"\']+)+', template):
+        out.append(re.sub(r'"([^"]*)"|\'([^\']*)\'', lambda q: q.group(1) if q.group(1) is not None else q.group(2), m.group(0)))
+    return out
 
 
 def build_command(b: Bala, values: dict[str, str], container_name: str) -> tuple[list[str], dict]:
@@ -189,6 +241,8 @@ def build_command(b: Bala, values: dict[str, str], container_name: str) -> tuple
     wd_mount = b.item("workdir").mount
 
     for it in b.items:
+        if it.kind == "output":
+            continue
         v = vals.get(it.name, "")
         if it.kind == "parameter":
             if v in ("", "default"):
@@ -241,12 +295,102 @@ def build_command(b: Bala, values: dict[str, str], container_name: str) -> tuple
 
     # Substitute token by token (no shell parsing: values like '\t' or ';' reach the script verbatim)
     def sub(template: str) -> list[str]:
-        return [re.sub(r"<([^>]+)>", lambda m: token.get(m.group(1).lower(), m.group(0)), t).strip('"')
-                for t in template.split()]
+        return [re.sub(r"<([^>]+)>", lambda m: token.get(m.group(1).lower(), m.group(0)), t) for t in split_args(template)]
 
     cmd = sub(b.command)
     if cmd[:2] != ["docker", "run"]:
         raise BalaError("only 'docker run ...' commands are supported by the runner")
     argv = cmd[:2] + ["--name", container_name] + cmd[2:] + mounts + [b.image] \
-        + b.script.split() + sub(b.usage)
+        + split_args(b.script) + sub(b.usage)
     return argv, {"scratch": str(scratch)}
+
+
+# ── [output] resolution ──────────────────────────────────────────────────────
+ARCHIVE_EXT = (".gz", ".bz2", ".xz", ".zst", ".zip")
+
+
+def _stem(name: str) -> str:
+    """counts.txt -> counts, reads_R1.fastq.gz -> reads_R1"""
+    name = Path(name).name
+    for e in ARCHIVE_EXT:
+        if name.endswith(e):
+            name = name[: -len(e)]
+            break
+    return name.rsplit(".", 1)[0] if "." in name.lstrip(".") else name
+
+
+def _ext(name: str) -> str:
+    name = Path(name).name
+    return name[len(_stem(name)):]
+
+
+FUNCS = {"basename": lambda v: Path(v).name, "stem": _stem, "ext": _ext}
+
+
+def render_path(b: Bala, template: str, values: dict[str, str], escape=None) -> str:
+    """Resolve <param>, <input> (basename) and <func(name)> in an output path template.
+    escape: applied to substituted values (re.escape for regex=, glob.escape for pattern=)."""
+    def value(name: str) -> str:
+        it = b.item(name.lower())
+        if it is None:
+            raise BalaError(f"unknown placeholder <{name}>")
+        v = values.get(it.name) or it.default
+        if not v or v == "dummy":
+            raise BalaError(f"<{name}> has no value")
+        return Path(v).name if it.kind in ("file", "directory") else v
+
+    def sub(m):
+        func, name = m.group(1), m.group(2)
+        if func and func not in FUNCS:
+            raise BalaError(f"unknown function {func}() (use {', '.join(FUNCS)})")
+        v = value(name)
+        v = FUNCS[func](v) if func else v
+        return escape(v) if escape else v
+
+    out = re.sub(r"(?<!\?P)<(?:(\w+)\()?(\w+)\)?>", sub, template)
+    if escape is None and (".." in Path(out).parts or out.startswith("/")):
+        raise BalaError(f"output path must stay inside its directory: {out}")
+    return out
+
+
+def planned_outputs(b: Bala, values: dict[str, str]) -> dict[str, str]:
+    """Outputs known before the run (path= templates); collections and patterns are resolved later."""
+    out = {}
+    for it in b.items:
+        if it.kind == "output" and it.path and values.get(it.directory):
+            try:
+                out[it.name] = str(Path(values[it.directory]) / render_path(b, it.path, values))
+            except BalaError:
+                pass
+    return out
+
+
+def collect_outputs(b: Bala, values: dict[str, str]) -> dict[str, str | list[str]]:
+    """After a successful run: locate every declared output, failing if one is missing or ambiguous."""
+    out: dict[str, str | list[str]] = {}
+    for it in b.items:
+        if it.kind != "output":
+            continue
+        base = Path(values.get(it.directory, ""))
+        if it.path:
+            found = [base / render_path(b, it.path, values)]
+            found = [p for p in found if p.exists()]
+        elif it.pattern:
+            pat = render_path(b, it.pattern, values, escape=glob.escape)
+            if ".." in Path(pat).parts or pat.startswith("/"):
+                raise BalaError(f"output '{it.name}': pattern must stay inside its directory")
+            found = sorted(p for p in base.glob(pat) if p.exists())
+        else:
+            rx = re.compile(render_path(b, it.regex, values, escape=re.escape))
+            found = sorted(p for p in base.rglob("*") if rx.search(str(p.relative_to(base))))
+        if it.multiple:
+            if not found and not it.optional:
+                raise BalaError(f"output '{it.name}': nothing matches in {base}")
+            out[it.name] = [str(p) for p in found]
+        else:
+            if len(found) != 1 and not (it.optional and not found):
+                what = it.path or it.pattern or it.regex
+                raise BalaError(f"output '{it.name}': expected one file for '{what}' in {base}, found {len(found)}")
+            if found:
+                out[it.name] = str(found[0])
+    return out

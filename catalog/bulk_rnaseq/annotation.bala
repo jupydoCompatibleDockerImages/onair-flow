@@ -55,3 +55,28 @@ description = a number indicating the number of cores to be used from the applic
 name = quiet
 values = false,true
 description = Set to "true" to suppress tool processing messages, set to "false" to keep verbose logging enabled.
+
+#
+[output]
+name=counts
+path=experiment_counts.txt
+format=tsv
+description=Gene x sample raw counts
+#
+[output]
+name=isoform_counts
+path=experiment_isoforms_counts.txt
+format=tsv
+description=Isoform x sample raw counts
+#
+[output]
+name=isoform_log2fpkm
+path=experiment_isoforms_log2FPKM.txt
+format=tsv
+description=Isoform x sample log2 FPKM
+#
+[output]
+name=annotated_metadata
+path=sampleMetaData_annotation.csv
+format=csv
+description=Sample metadata for PCA and DESeq2

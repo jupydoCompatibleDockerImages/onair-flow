@@ -25,6 +25,8 @@ out.mkdir(parents=True, exist_ok=True)
 
 bins = pd.read_csv(bins_csv)
 bins.columns = [c.lower() for c in bins.columns]
+# autosomes only: sex chromosomes depend on the patient's sex and epiAneufinder does not call them
+bins = bins[~bins["chr"].isin(["chrX", "chrY"])]
 bins["key"] = bins["chr"] + "_" + bins["start"].astype(int).astype(str)
 order = bins["key"].tolist()
 arm_of = dict(zip(bins["key"], bins["chr"] + bins["arm"].astype(str)))
@@ -33,7 +35,8 @@ chr_of = dict(zip(bins["key"], bins["chr"]))
 
 def load(path):
     """Read a calls/signal table and align its columns to the 1Mb grid (key = chr_start)."""
-    df = pd.read_csv(path, sep="\t", index_col=0)
+    df = pd.read_csv(path, sep="\t", index_col=0, dtype={0: str})
+    df.index = df.index.astype(str)
     df.columns = ["_".join(c.split("_")[:2]) if c.count("_") >= 2 else c for c in df.columns]
     df.columns = [f"{c.split('_')[0]}_{int(float(c.split('_')[1]))}" for c in df.columns]
     df = df.loc[:, ~df.columns.duplicated()]
@@ -100,7 +103,7 @@ if not full:
 rob = pd.DataFrame(rob_rows)
 if not rob.empty:
     rob.to_csv(out / "robustness_replicates.tsv", sep="\t", index=False)
-    summ = rob.groupby("tool").agg(["mean", "std"]).drop(columns=["cells_shared"], level=0)
+    summ = rob.drop(columns=["replicate", "cells_shared"]).groupby("tool").agg(["mean", "std"])
     summ.columns = [f"{a}_{b}" for a, b in summ.columns]
     summ = summ.sort_values("cell_bin_kappa_mean", ascending=False)
     summ["rank"] = range(1, len(summ) + 1)
@@ -152,7 +155,7 @@ tab.to_csv(out / "consensus_bins.tsv", sep="\t", index=False)
 arm = tab.groupby("arm", sort=False).agg(
     n_bins=("bin", "size"),
     gain_frac=("consensus_gain_frac", "mean"), loss_frac=("consensus_loss_frac", "mean"),
-    **{f"{t}": (f"{t}_call", lambda s: s.value_counts().idxmax()) for t in full})
+    **{f"{t}": (f"{t}_call", lambda s: s.value_counts().idxmax() if s.notna().any() else "NA") for t in full})
 arm["consensus_call"] = np.where(arm["gain_frac"] >= MIN_FRAC, "gain",
                                  np.where(arm["loss_frac"] >= MIN_FRAC, "loss", "neutral"))
 arm.round(3).to_csv(out / "consensus_arms.tsv", sep="\t")
@@ -196,7 +199,8 @@ if not rob.empty:
     fig, axs = plt.subplots(1, 3, figsize=(13, 3.5))
     for ax, metric in zip(axs, ["cell_bin_kappa", "pseudobulk_call_agreement", "pseudobulk_signal_corr"]):
         data = [rob.loc[rob.tool == t, metric].dropna().values for t in full]
-        ax.boxplot(data, labels=list(full))
+        ax.boxplot(data)
+        ax.set_xticks(range(1, len(full) + 1), list(full))
         ax.set_title(metric, fontsize=9)
     fig.tight_layout()
     fig.savefig(out / "robustness.png", dpi=130, bbox_inches="tight")

@@ -64,3 +64,21 @@ description = a number indicating the number of cores to be used from the applic
 name = quiet
 values = false,true
 description = Set to "true" to suppress tool processing messages, set to "false" to keep verbose logging enabled.
+#
+[output]
+name=de_full
+path=DE_FULL.txt
+format=tsv
+description=DESeq2 results for every gene
+#
+[output]
+name=de_counts
+path=<stem(matrix_path)>_DE.txt
+format=tsv
+description=Raw counts of the differentially expressed genes (named after the input matrix)
+#
+[output]
+name=de_normalized
+path=<stem(matrix_path)>_normalized_DE.txt
+format=tsv
+description=log2 normalised counts of the differentially expressed genes (named after the input matrix)

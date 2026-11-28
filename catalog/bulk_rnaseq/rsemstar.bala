@@ -66,3 +66,15 @@ description = a number indicating the number of cores to be used from the applic
 name = quiet
 values = false,true
 description = Set to "true" to suppress tool processing messages, set to "false" to keep verbose logging enabled.
+#
+[output]
+name=quant_metadata
+path=sampleMetaData_rsemstar.csv
+format=csv
+description=Sample metadata pointing to the RSEM results
+#
+[output]
+name=gene_results
+regex=\.genes\.results$
+multiple=true
+description=RSEM gene-level results, one file per sample

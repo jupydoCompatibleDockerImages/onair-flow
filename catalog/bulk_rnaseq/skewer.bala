@@ -60,3 +60,9 @@ description = a number indicating the number of cores to be used from the applic
 name = quiet
 values = false,true
 description = Set to "true" to suppress tool processing messages, set to "false" to keep verbose logging enabled.
+#
+[output]
+name=trimmed_metadata
+path=sampleMetaData_skewer.csv
+format=csv
+description=Sample metadata pointing to the trimmed FASTQ files

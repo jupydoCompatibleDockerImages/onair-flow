@@ -28,6 +28,7 @@ mount=/out
 #
 [file]
 name=normal_barcodes
+format=barcodes
 description=Optional list of normal (non-tumour) cell barcodes, one per line, used as diploid reference by AtaCNV (e.g. normal_barcodes.txt from scATOMIC)
 flag=ro
 optional=true
@@ -77,3 +78,34 @@ default=0.95
 name=min_cell_frac
 description=Minimum fraction of cells carrying an alteration for a bin/arm to be called altered at sample level
 default=0.3
+
+#
+[output]
+name=report
+path=report.html
+format=html
+description=Robustness ranking, altered arms, genome-wide profile and heatmaps
+#
+[output]
+name=consensus_bins
+path=consensus_bins.tsv
+format=tsv
+description=Per 1 Mb bin: calls of every tool, bootstrap stability and consensus
+#
+[output]
+name=consensus_arms
+path=consensus_arms.tsv
+format=tsv
+description=Per chromosome arm consensus
+#
+[output]
+name=consensus_cells
+path=consensus_cell_calls.tsv.gz
+format=tsv
+description=Per cell x bin consensus calls (-1/0/1)
+#
+[output]
+name=robustness
+path=robustness_summary.tsv
+format=tsv
+description=Bootstrap robustness of each tool (mean and sd)

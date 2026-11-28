@@ -7,6 +7,7 @@ Usage: run_congas.py <count.rds> <out_dir> <fraction> <seed> <k_list e.g. 2,3,4>
 Writes: calls.tsv.gz (cells x bins, -1/0/1 vs diploid), signal.tsv.gz (integer CN),
         clones.tsv (barcode, clone), model_selection.tsv
 """
+import os
 import sys
 import warnings
 from pathlib import Path
@@ -22,6 +23,7 @@ from congas.Interface import Interface
 from congas.models.LatentCategorical import LatentCategorical
 
 warnings.filterwarnings("ignore")
+torch.set_num_threads(int(os.environ.get("OMP_NUM_THREADS", "1")))
 count_rds, out = sys.argv[1], Path(sys.argv[2])
 frac, seed = float(sys.argv[3]), int(sys.argv[4])
 k_list = [int(k) for k in sys.argv[5].split(",")]

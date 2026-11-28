@@ -34,7 +34,7 @@ epiAneufinder(input = frag, outdir = out, blacklist = blacklist, windowSize = 1e
 
 rt <- fread(file.path(res_dir, "results_table.tsv"))
 cells <- grep("^cell-", names(rt), value = TRUE)
-key <- paste(rt$seq, (rt$start %/% 1e6) * 1e6, sep = "_")
+key <- paste(rt$seq, format((rt$start %/% 1e6) * 1e6, scientific = FALSE, trim = TRUE), sep = "_")
 m <- t(as.matrix(rt[, ..cells]))
 colnames(m) <- key
 rownames(m) <- sub("^cell-", "", cells)

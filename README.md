@@ -92,16 +92,27 @@ Behind a public address, put the GUI behind an HTTPS reverse proxy and set `ONAI
 ## Using the GUI
 
 - **Modules** – pick a module, fill in inputs and parameters (folders and files are chosen with the
-  built-in browser of the data folder), press *Run*. *Export front ends* downloads the scripts that
-  Baryon generates for the same module (Python, R, Bash, Nextflow, Streamflow, Galaxy).
+  built-in browser of your folder), press *Run*. *Export front ends (Baryon)* downloads the scripts
+  that Baryon generates for the module: Python, R, Bash (also as functions), Nextflow, Streamflow/CWL,
+  Galaxy.
 - **Workflow** – drag modules on the canvas and connect an **output** (right side of a node) to an
-  **input** (left side). When an output folder is connected to a *file* input, write in the inspector the
-  file name inside that folder (e.g. `normal_barcodes.txt`). Outputs left empty are created
-  automatically under `<data>/users/<you>/runs/<job>/`. Workflows can be saved and reloaded; four examples are
-  provided (*Load workflow…*).
-- **Data** – browse your folder and the shared ones, create folders, upload files or **whole folders** (structure is
-  preserved), download files or folders (as zip), open reports in the browser.
-- **Job** – status of every step of a run (independent steps run in parallel), live log of each step, cancel, links to the output folders.
+  **input** (left side). Inputs that are not connected are data you provide: set them in the
+  inspector with *Browse*. Modules that declare their output files (`[output]`, see
+  [docs/bala-outputs.md](docs/bala-outputs.md)) expose one port per file, e.g.
+  `scatomic.normal_cells → cna_consensus.normal_barcodes`; a plain output folder connected to a
+  file input needs the file name inside it. Connections between different declared formats are
+  refused. Outputs left empty are created under `<data>/users/<you>/runs/<job>/`. Workflows can be
+  saved, reloaded (four examples are provided) and exported as Baryon front ends, one folder per node.
+- **Batch** (in the workflow toolbar) – run the workflow once per sample. Write `{column}` in any node
+  field (e.g. `atac_prefix = LBCL_scAtlas_{sample}_snATAC`, decrypt `files = *{sample}*`), then
+  either paste a sample sheet (CSV/TSV with a `sample` column) or let the GUI detect the samples in a
+  folder with a regular expression such as `^LBCL_scAtlas_(?P<sample>.+)_snATAC_S1_L001_R1_001`.
+  Samples run N at a time; each gets its own folder `runs/<batch>/<sample>/`; failed samples can be
+  retried.
+- **Data** – browse your folder and the shared ones, create folders, upload files or **whole folders**
+  (structure is preserved), download files or folders (as zip), open reports in the browser.
+- **Job** – batches and jobs: status of every step (independent steps run in parallel), live log of
+  each step, cancel, links to the output folders.
 - **Users** (administrators) – approve or reject access requests, manage roles.
 
 ### Example workflows

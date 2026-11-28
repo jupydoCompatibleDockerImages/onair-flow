@@ -48,6 +48,11 @@
         <select id="wf-load"><option value="">Load workflow…</option></select>
         <button id="wf-new" class="ghost">New</button>
         <button id="wf-save" class="ghost">Save</button>
+        <select id="wf-exp-lang" title="Export the front ends of every module with Baryon">
+          <option value="">Export front ends…</option><option value="all">all languages</option><option value="python">Python</option>
+          <option value="r">R</option><option value="bash">Bash</option><option value="nextflow">Nextflow</option>
+          <option value="streamflow">Streamflow (CWL)</option><option value="galaxy">Galaxy</option></select>
+        <button id="wf-batch" class="ghost" title="Run the workflow once per sample of a sample sheet">Batch…</button>
         <button id="wf-run" class="primary">▶ Run workflow</button>
       </div>
       <div id="drawflow"></div>
@@ -76,7 +81,8 @@
 
   <!-- JOBS -->
   <section id="tab-jobs" class="tab">
-    <aside class="sidebar"><div id="job-list"></div></aside>
+    <aside class="sidebar"><div class="group-title">Batches</div><div id="batch-list"></div>
+      <div class="group-title">Jobs</div><div id="job-list"></div></aside>
     <div class="content" id="job-detail"><div class="empty">No job selected.</div></div>
   </section>
   <!-- USERS (admin) -->
@@ -89,6 +95,30 @@
     </div>
   </section>
 </main>
+
+<!-- batch -->
+<dialog id="batch-dialog" class="wide-dialog">
+  <div class="picker-head"><b>Batch run: one workflow per sample</b></div>
+  <div class="batch-body">
+    <p class="help">Write <span class="mono">{column}</span> in any field of the workflow nodes (e.g. atac_prefix =
+      <span class="mono">LBCL_scAtlas_{sample}_snATAC</span>, files = <span class="mono">*{sample}*</span>);
+      each sample-sheet row fills them and runs the workflow once.
+      Placeholders used by this workflow: <b id="batch-ph"></b></p>
+    <div class="batch-src">
+      <div><b>Detect samples in a folder</b>
+        <div class="path-input"><input id="batch-folder" class="mono" placeholder="folder"><button class="ghost" id="batch-folder-pick">Browse</button></div>
+        <input id="batch-regex" class="mono" placeholder="regex with (?P&lt;sample&gt;...), e.g. ^LBCL_scAtlas_(?P&lt;sample&gt;.+)_snATAC_S1_L001_R1_001\.fastq\.gz">
+        <label class="check"><input type="checkbox" id="batch-recursive"> include subfolders</label>
+        <button class="ghost" id="batch-scan">Detect</button></div>
+      <div><b>…or paste a sample sheet (CSV/TSV with a <span class="mono">sample</span> column)</b>
+        <textarea id="batch-sheet" rows="5" class="mono" placeholder="sample,patient&#10;1015-02_1_1,1015&#10;1015-03_1_1,1015"></textarea>
+        <button class="ghost" id="batch-parse">Use this sheet</button></div>
+    </div>
+    <div id="batch-preview" class="batch-preview"></div>
+  </div>
+  <div class="picker-foot"><label>Samples in parallel <input id="batch-par" type="number" min="1" value="2" style="width:70px"></label>
+    <span class="spacer"></span><button class="ghost" id="batch-cancel">Close</button><button class="primary" id="batch-go" disabled>▶ Run batch</button></div>
+</dialog>
 
 <!-- change password -->
 <dialog id="pwd-dialog">

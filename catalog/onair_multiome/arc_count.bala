@@ -54,3 +54,28 @@ default=16
 name=memory_gb
 description=Memory available to cellranger-arc (GB)
 default=64
+
+#
+[output]
+name=fragments
+path=atac_fragments.tsv.gz
+format=fragments
+description=ATAC fragment file
+#
+[output]
+name=cell_barcodes
+path=barcodes.tsv.gz
+format=barcodes
+description=Barcodes of the cells called by cellranger-arc
+#
+[output]
+name=rna_matrix
+path=filtered_feature_bc_matrix.h5
+format=h5
+description=Filtered feature-barcode matrix (gene expression + peaks)
+#
+[output]
+name=qc_summary
+path=summary.csv
+format=csv
+description=cellranger-arc QC metrics

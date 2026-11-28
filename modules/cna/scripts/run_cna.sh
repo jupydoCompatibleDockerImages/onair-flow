@@ -43,6 +43,8 @@ run_job() {
   local tool=$1 rep=$2 frac=$3 seed=$4 cores=$5
   local d=$W/$tool/$rep
   [[ -s "$d/calls.tsv.gz" ]] && { log "skip $tool/$rep"; return 0; }
+  # keep every job within its share of cores (torch/BLAS would otherwise use all of them)
+  export OMP_NUM_THREADS=$cores MKL_NUM_THREADS=$cores OPENBLAS_NUM_THREADS=$cores
   mkdir -p "$d"
   case $tool in
     atacnv)  Rscript $S/run_atacnv.R "$OUT/count.rds" "$d" "$NORMAL" "$frac" "$seed" "$GAIN" "$LOSS" ;;

@@ -16,7 +16,7 @@ import uuid
 from collections import defaultdict, deque
 from pathlib import Path
 
-from bala import Bala, BalaError, build_command
+from bala import Bala, BalaError, build_command, collect_outputs, planned_outputs
 
 
 class Engine:
@@ -62,9 +62,9 @@ class Engine:
         nodes = [{"id": "n1", "module": module_id, "label": label or b.name, "values": values}]
         return self._submit(jid, "module", label or b.name, nodes, [], run_dir, owner)
 
-    def submit_workflow(self, wf: dict, owner: str = "", run_root: Path | None = None) -> dict:
+    def submit_workflow(self, wf: dict, owner: str = "", run_root: Path | None = None, run_name: str = "") -> dict:
         jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
-        run_dir = (run_root or self.root / "runs") / jid
+        run_dir = (run_root or self.root / "runs") / (run_name or jid)
         return self._submit(jid, "workflow", wf.get("name") or "workflow", wf["nodes"], wf.get("edges", []), run_dir, owner)
 
     def cancel(self, job_id: str):
@@ -82,7 +82,8 @@ class Engine:
         job = {
             "id": jid, "kind": kind, "name": name, "owner": owner, "status": "queued", "created": time.time(),
             "run_dir": str(run_dir), "edges": edges,
-            "nodes": [dict(n, status="pending", container=f"onair_{jid}_{n['id']}".replace(":", "_"))
+            "nodes": [dict(n, label=n.get("label") or n["module"].split("/")[-1], status="pending",
+                           container=f"onair_{jid}_{n['id']}".replace(":", "_"))
                       for n in order],
         }
         with self.lock:
@@ -116,10 +117,23 @@ class Engine:
         node_dir = Path(job["run_dir"]) / f"{node['id']}_{b.name}"
         vals = dict(node.get("values") or {})
         for e in job["edges"]:
-            if e["to"] == node["id"]:
-                src = outputs[e["from"]][e["from_port"]]
-                sub = (e.get("subpath") or "").strip("/")
-                vals[e["to_port"]] = str(Path(src) / sub) if sub else src
+            if e["to"] != node["id"]:
+                continue
+            src = outputs[e["from"]][e["from_port"]]
+            target = b.item(e["to_port"])
+            if isinstance(src, list):          # collection: a folder input gets the folder holding it
+                if target is not None and target.kind == "directory":
+                    parents = {str(Path(p).parent) for p in src}
+                    if len(parents) != 1:
+                        raise BalaError(f"{e['from_port']}: the collection spans several folders")
+                    src = parents.pop()
+                elif len(src) == 1:
+                    src = src[0]
+                else:
+                    raise BalaError(f"{e['from_port']} is a collection of {len(src)} files, "
+                                    f"it cannot go into the single file input '{e['to_port']}'")
+            sub = (e.get("subpath") or "").strip("/")
+            vals[e["to_port"]] = str(Path(src) / sub) if sub else src
         for it in b.items:
             if it.kind != "directory":
                 continue
@@ -140,10 +154,15 @@ class Engine:
                 vals = self._resolve(job, node, b, outputs)
                 argv, _ = build_command(b, vals, node["container"])
                 node["resolved"] = vals
-                node["outputs"] = {i.name: vals[i.name] for i in b.items if i.is_output}
+                node["outputs"] = {i.name: vals[i.name] for i in b.items if i.kind == "directory" and i.is_output}
+                node["outputs"].update(planned_outputs(b, vals))
                 fh.write(f"===== [{node['label']}] {b.name} =====\n$ " + " ".join(argv) + "\n")
                 fh.flush()
                 rc = subprocess.run(argv, stdout=fh, stderr=subprocess.STDOUT).returncode
+                if rc == 0:
+                    # declared [output] files must exist (and be unambiguous) before downstream steps start
+                    node["outputs"].update(collect_outputs(b, vals))
+                    fh.write("[runner] outputs: " + ", ".join(f"{k}={v}" for k, v in node["outputs"].items()) + "\n")
                 node["returncode"] = rc
                 node["status"] = "done" if rc == 0 else ("cancelled" if job.get("cancel") else "error")
             except Exception as exc:  # noqa: BLE001 - surface any failure in the node log
