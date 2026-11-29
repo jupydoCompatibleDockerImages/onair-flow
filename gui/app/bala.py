@@ -217,6 +217,40 @@ def split_args(template: str) -> list[str]:
     return out
 
 
+SINGULARITY_IGNORED = {"--writable-tmpfs", "--writable", "--cleanenv", "-e", "--containall", "-c",
+                       "--contain", "--no-home", "--nv", "--compat", "--no-mount", "--fakeroot"}
+
+
+def singularity_to_docker(cmd: list[str], image: str) -> tuple[list[str], str]:
+    """Run a Singularity/Apptainer .bala with Docker: docker:// images, binds and env are kept,
+    Singularity-only options are dropped (the GUI runs every job with Docker)."""
+    if image.startswith("docker://"):
+        image = image[len("docker://"):]
+    elif image.startswith(("library://", "shub://", "oras://")) or image.endswith(".sif"):
+        raise BalaError(f"Singularity image {image} cannot run with Docker: use a docker:// image")
+    out = ["docker", "run", "--rm"]
+    args = cmd[2:] if len(cmd) > 1 and cmd[1] in ("exec", "run") else cmd[1:]
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-B", "--bind", "--mount") and i + 1 < len(args):
+            for bind in args[i + 1].split(","):
+                parts = bind.split(":")
+                out += ["-v", ":".join(parts[:2] if len(parts) > 1 else [parts[0], parts[0]])
+                        + (":ro" if len(parts) > 2 and parts[2] == "ro" else "")]
+            i += 2
+        elif a.startswith(("--bind=", "-B=")):
+            args[i:i + 1] = ["-B", a.split("=", 1)[1]]
+        elif a in ("--env", "--pwd") and i + 1 < len(args):
+            out += ["-e" if a == "--env" else "-w", args[i + 1]]
+            i += 2
+        elif a in SINGULARITY_IGNORED or a.startswith("--"):
+            i += 1
+        else:
+            i += 1
+    return out, image
+
+
 def build_command(b: Bala, values: dict[str, str], container_name: str) -> tuple[list[str], dict]:
     """
     values: item name -> host path (file/directory) or parameter value.
@@ -298,9 +332,12 @@ def build_command(b: Bala, values: dict[str, str], container_name: str) -> tuple
         return [re.sub(r"<([^>]+)>", lambda m: token.get(m.group(1).lower(), m.group(0)), t) for t in split_args(template)]
 
     cmd = sub(b.command)
+    image = b.image
+    if cmd and cmd[0] in ("singularity", "apptainer"):
+        cmd, image = singularity_to_docker(cmd, image)
     if cmd[:2] != ["docker", "run"]:
-        raise BalaError("only 'docker run ...' commands are supported by the runner")
-    argv = cmd[:2] + ["--name", container_name] + cmd[2:] + mounts + [b.image] \
+        raise BalaError("the command must be 'docker run ...' or 'singularity exec ...'")
+    argv = cmd[:2] + ["--name", container_name] + cmd[2:] + mounts + [image] \
         + split_args(b.script) + sub(b.usage)
     return argv, {"scratch": str(scratch)}
 

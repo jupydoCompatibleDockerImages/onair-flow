@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
-from bala import BalaError, split_args, _ext, _stem, build_command, collect_outputs, parse, planned_outputs, render_path  # noqa: E402
+from bala import BalaError, singularity_to_docker, split_args, _ext, _stem, build_command, collect_outputs, parse, planned_outputs, render_path  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -143,3 +143,14 @@ def test_split_args_keeps_quotes_and_backslashes():
     assert split_args('a "b c" \\t x\'y z\'') == ["a", "b c", "\\t", "xy z"]
     assert split_args('sh -c "cat /in/*<s>* | wc -l > /out/<s>.txt"') == ["sh", "-c", "cat /in/*<s>* | wc -l > /out/<s>.txt"]
     assert split_args("<inputdir> <outdir>") == ["<inputdir>", "<outdir>"]
+
+
+def test_singularity_translation():
+    cmd, img = singularity_to_docker(["singularity", "exec", "--writable-tmpfs", "-B", "/a:/b,/c:/d:ro", "--env", "X=1"],
+                                     "docker://quay.io/biocontainers/seqkit:2.8.1--h9ee0642_0")
+    assert img == "quay.io/biocontainers/seqkit:2.8.1--h9ee0642_0"
+    assert cmd == ["docker", "run", "--rm", "-v", "/a:/b", "-v", "/c:/d:ro", "-e", "X=1"]
+    with pytest.raises(BalaError):
+        singularity_to_docker(["singularity", "exec"], "/images/tool.sif")
+
+

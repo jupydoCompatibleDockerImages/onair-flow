@@ -47,8 +47,8 @@ run_job() {
   export OMP_NUM_THREADS=$cores MKL_NUM_THREADS=$cores OPENBLAS_NUM_THREADS=$cores
   mkdir -p "$d"
   case $tool in
-    atacnv)  Rscript $S/run_atacnv.R "$OUT/count.rds" "$d" "$NORMAL" "$frac" "$seed" "$GAIN" "$LOSS" ;;
-    congas)  python3 $S/run_congas.py "$OUT/count.rds" "$d" "$frac" "$seed" 2,3,4 500 ;;
+    atacnv)  Rscript $S/run_atacnv.R "$OUT/count.rds" "$d" "$NORMAL" "$frac" "$seed" "$GAIN" "$LOSS" "$OUT/barcodes.txt" ;;
+    congas)  python3 $S/run_congas.py "$OUT/count.rds" "$d" "$frac" "$seed" 2,3,4 500 "$OUT/barcodes.txt" ;;
     epianeufinder)
       Rscript $S/run_epianeufinder.R "$FRAG" "$OUT/barcodes.txt" "$d" $S/hg38-blacklist.v2.bed "$cores" 1000 \
         "$frac" "$seed" "$W/epianeufinder/full/epiAneufinder_results/count_summary.rds" ;;
@@ -77,5 +77,5 @@ if (( NBOOT > 0 )); then
 fi
 
 log "robustness + consensus"
-python3 $S/consensus.py "$W" "$OUT" "$OUT/bins_hg38_1Mb.csv" "$TOOLS" "$MINFRAC"
+python3 $S/consensus.py "$W" "$OUT" "$OUT/bins_hg38_1Mb.csv" "$TOOLS" "$MINFRAC" "$OUT/count.rds" "$NORMAL"
 log "finished -> $OUT/report.html"

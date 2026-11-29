@@ -13,10 +13,11 @@ RUN pip install --no-cache-dir fastapi==0.165.0 "uvicorn[standard]==0.32.1" pyth
     https://github.com/Fairflow-BioinformaticsFramework/Baryonlang/archive/refs/heads/main.zip
 
 COPY gui/app/ /opt/onair/gui/
+COPY baryon_addon/ /opt/onair/baryon_addon/
 COPY catalog/ /opt/onair/catalog/
 COPY workflows/ /opt/onair/workflows/
 
-ENV ONAIR_CATALOG=/opt/onair/catalog ONAIR_WORKFLOWS=/opt/onair/workflows PYTHONUNBUFFERED=1
+ENV ONAIR_CATALOG=/opt/onair/catalog ONAIR_WORKFLOWS=/opt/onair/workflows PYTHONUNBUFFERED=1 PYTHONPATH=/opt/onair
 WORKDIR /opt/onair/gui
 EXPOSE 3000
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "3000"]

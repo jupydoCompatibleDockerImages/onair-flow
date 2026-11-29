@@ -382,33 +382,75 @@ async function fsOpen(path) {
   $$("#fs-roots button").forEach(b => b.onclick = () => fsOpen(b.dataset.p));
   $("#crumbs").innerHTML = `<a data-p="${esc(root.path)}">${esc(root.name)}</a>` + rel.map((p, k) =>
     `<span>/</span><a data-p="${esc(root.path + "/" + rel.slice(0, k + 1).join("/"))}">${esc(p)}</a>`).join("");
-  ["#fs-mkdir", "#fs-up-files", "#fs-up-dir"].forEach(sel => { const el = $(sel); (el.closest("label") || el).classList.toggle("hidden", !d.writable); });
+  ["#fs-mkdir", "#fs-up-files", "#fs-up-dir", "#fs-import"].forEach(sel => { const el = $(sel); (el.closest("label") || el).classList.toggle("hidden", !d.writable); });
   $$("#crumbs a").forEach(a => a.onclick = () => fsOpen(a.dataset.p));
   $("#fs-body").innerHTML = (d.parent ? `<tr><td><a data-open="${esc(d.parent)}">⬑ ..</a></td><td></td><td></td><td></td></tr>` : "") +
     d.entries.map(e => `<tr><td>${e.dir ? `<a data-open="${esc(e.path)}">📁 ${esc(e.name)}</a>` :
       /\.(html?|png|jpe?g|svg|pdf|txt|tsv|csv|log)$/i.test(e.name) ? `<a href="/api/fs/view?path=${encodeURIComponent(e.path)}" target="_blank">📄 ${esc(e.name)}</a>` : "📄 " + esc(e.name)}</td>
       <td>${e.dir ? "" : fmtSize(e.size)}</td><td>${fmtTime(e.mtime)}</td>
-      <td><a href="/api/fs/download?path=${encodeURIComponent(e.path)}">download</a></td></tr>`).join("") ||
+      <td style="white-space:nowrap"><a href="/api/fs/download?path=${encodeURIComponent(e.path)}">download</a>
+        ${d.writable ? ` · <a data-del="${esc(e.path)}" data-name="${esc(e.name)}" class="warn">delete</a>` : ""}</td></tr>`).join("") ||
     '<tr><td colspan="4" class="empty">Empty folder. Upload files or folders with the buttons above.</td></tr>';
   $$("#fs-body [data-open]").forEach(a => a.onclick = () => fsOpen(a.dataset.open));
+  $$("#fs-body [data-del]").forEach(a => a.onclick = async () => {
+    if (!confirm(`Delete ${a.dataset.name}? This cannot be undone.`)) return;
+    const fd = new FormData(); fd.append("path", a.dataset.del);
+    try { await api("/api/fs/delete", { method: "POST", body: fd }); toast("Deleted " + a.dataset.name); refreshQuota(); }
+    catch (err) { toast(err.message, true); }
+    fsOpen(fsCwd);
+  });
+  loadImports();
 }
 $("#fs-mkdir").onclick = async () => {
   const name = prompt("Name of the new folder"); if (!name) return;
   const fd = new FormData(); fd.append("path", fsCwd + "/" + name);
   await api("/api/fs/mkdir", { method: "POST", body: fd }); fsOpen(fsCwd);
 };
-function upload(files, withPaths) {
+// Resumable upload: each file goes in 64 MB pieces; uploading the same file again resumes it.
+const CHUNK = 64 << 20;
+async function upload(files, withPaths) {
   if (!files.length) return;
-  const fd = new FormData();
-  fd.append("dest", fsCwd);
-  fd.append("relpaths", JSON.stringify([...files].map(f => withPaths ? f.webkitRelativePath : f.name)));
-  for (const f of files) fd.append("files", f);
-  const bar = $("#upload-progress"), xhr = new XMLHttpRequest();
+  const bar = $("#upload-progress"), total = [...files].reduce((n, f) => n + f.size, 0), dest = fsCwd;
+  let sent = 0;
   bar.classList.remove("hidden");
-  xhr.upload.onprogress = e => { const p = e.loaded / e.total * 100; $("div", bar).style.width = p + "%"; $("span", bar).textContent = `Uploading ${files.length} files… ${p.toFixed(0)}%`; };
-  xhr.onload = () => { bar.classList.add("hidden"); xhr.status < 300 ? toast(`${files.length} files uploaded`) : toast(xhr.responseText, true); fsOpen(fsCwd); };
-  xhr.onerror = () => { bar.classList.add("hidden"); toast("upload failed", true); };
-  xhr.open("POST", "/api/fs/upload"); xhr.send(fd);
+  const show = name => { const p = total ? sent / total * 100 : 100; $("div", bar).style.width = p + "%";
+    $("span", bar).textContent = `Uploading ${files.length} file(s) · ${fmtSize(sent)} of ${fmtSize(total)} · ${name}`; };
+  try {
+    for (const f of files) {
+      const rel = withPaths ? f.webkitRelativePath : f.name;
+      let st = await post("/api/upload/init", { dest, relpath: rel, size: f.size });
+      let off = st.offset; sent += off; show(rel);
+      while (!st.done && off < f.size) {
+        const r = await fetch(`/api/upload/${st.id}?offset=${off}`, { method: "PUT", body: f.slice(off, off + CHUNK) });
+        if (r.status === 409) { const o = JSON.parse(JSON.parse(await r.text()).detail).offset; sent += o - off; off = o; continue; }
+        if (!r.ok) { let m = await r.text(); try { m = JSON.parse(m).detail; } catch {} throw new Error(m); }
+        const res = await r.json(); sent += res.offset - off; off = res.offset; st.done = res.done; show(rel);
+      }
+      if (f.size === 0 && !st.done) await fetch(`/api/upload/${st.id}?offset=0`, { method: "PUT", body: new Blob([]) });
+    }
+    toast(`${files.length} file(s) uploaded`);
+  } catch (err) { toast("Upload stopped: " + err.message + " — upload the same file again to resume", true); }
+  bar.classList.add("hidden"); fsOpen(dest); refreshQuota();
+}
+$("#fs-import").onclick = async () => {
+  const url = prompt("Link to import (http, https or ftp). The server downloads it into this folder:");
+  if (!url) return;
+  try { await post("/api/fs/import", { dest: fsCwd, url }); toast("Import started"); loadImports(); }
+  catch (err) { toast(err.message, true); }
+};
+let importsTimer = null;
+async function loadImports() {
+  clearTimeout(importsTimer);
+  const list = await api("/api/fs/imports").catch(() => []);
+  $("#imports").innerHTML = list.length ? '<div class="form-section">Imports from URL</div>' + list.slice(0, 10).map(i =>
+    `<div class="imp"><span class="pill ${i.status === "downloading" ? "running" : i.status}">${i.status}</span>
+      <span class="mono">${esc(i.url)}</span> → ${esc(i.target.split("/").pop())} · ${fmtSize(i.bytes)} ${i.error ? `<span class="warn">${esc(i.error)}</span>` : ""}</div>`).join("") : "";
+  if (list.some(i => i.status === "downloading")) importsTimer = setTimeout(() => { loadImports(); if ($("#tab-data").classList.contains("active")) fsOpen(fsCwd); }, 4000);
+}
+async function refreshQuota() {
+  const i = await api("/api/info").catch(() => null); if (!i) return;
+  $("#quota").textContent = i.admin ? "" : `${i.usage_gb} / ${i.quota_gb} GB`;
+  $("#quota").classList.toggle("full", !i.admin && i.usage_gb >= i.quota_gb);
 }
 $("#fs-up-files").onchange = e => { upload(e.target.files, false); e.target.value = ""; };
 $("#fs-up-dir").onchange = e => { upload(e.target.files, true); e.target.value = ""; };
@@ -450,7 +492,7 @@ async function loadJobs() {
   const running = jobs.filter(j => ["running", "queued"].includes(j.status)).length;
   $("#running-badge").textContent = running; $("#running-badge").classList.toggle("hidden", !running);
   $("#job-list").innerHTML = jobs.map(j => `<div class="job ${j.id === jobShown ? "active" : ""}" data-id="${j.id}">
-    <div class="name">${esc(j.name)} <span class="pill ${j.status}">${j.status}</span></div>
+    <div class="name">${esc(j.name)} <span class="pill ${j.status}">${j.status}${j.queue_position ? " #" + j.queue_position : ""}</span></div>
     <div class="when">${j.kind === "workflow" ? "workflow · " : ""}${fmtTime(j.created)} · ${j.id}</div></div>`).join("") || '<div class="empty">No jobs yet.</div>';
   $$("#job-list .job").forEach(d => d.onclick = () => showJob(d.dataset.id));
 }
@@ -503,29 +545,62 @@ async function loadUsers() {
   const pending = users.filter(u => !u.is_active).length;
   $("#pending-badge").textContent = pending; $("#pending-badge").classList.toggle("hidden", !pending);
   if (!$("#tab-users").classList.contains("active")) return;
-  $("#users-body").innerHTML = users.map(u => `<tr>
-    <td><b>${esc(u.username)}</b><div class="help">${esc(u.full_name)}</div></td><td>${esc(u.email)}</td>
-    <td>${esc(u.note)}</td><td>${fmtTime(u.created)}</td>
-    <td><span class="pill ${u.is_active ? "done" : "queued"}">${u.is_superuser ? "admin" : u.is_active ? "active" : "pending"}</span></td>
-    <td style="white-space:nowrap">${u.username === ME.user ? "" : `
-      ${u.is_active ? `<button class="ghost" data-act="deactivate" data-id="${u.id}">Deactivate</button>`
-                    : `<button class="primary" data-act="approve" data-id="${u.id}">Approve</button>`}
-      <button class="ghost" data-act="${u.is_superuser ? "unadmin" : "admin"}" data-id="${u.id}">${u.is_superuser ? "Remove admin" : "Make admin"}</button>
-      <button class="danger" data-act="delete" data-id="${u.id}" data-name="${esc(u.username)}">${u.is_active ? "Delete" : "Reject"}</button>`}</td></tr>`).join("");
-  $$("#users-body [data-act]").forEach(b => b.onclick = async () => {
-    const id = b.dataset.id, act = b.dataset.act;
-    try {
-      if (act === "delete") {
-        if (!confirm(`Delete the account ${b.dataset.name}? Their files stay on disk.`)) return;
-        await api("/api/admin/users/" + id, { method: "DELETE" });
-      } else {
-        const body = { approve: { is_active: true }, deactivate: { is_active: false }, admin: { is_superuser: true }, unadmin: { is_superuser: false } }[act];
-        await post("/api/admin/users/" + id, body);
-      }
-      loadUsers();
-    } catch (err) { toast(err.message, true); }
+  $("#users-body").innerHTML = users.map(u => {
+    const me = u.username === ME.user;
+    return `<tr data-id="${u.id}">
+    <td><b>${esc(u.username)}</b>${u.is_superuser ? ' <span class="tag">admin</span>' : ""}<div class="help">${esc(u.full_name)} · ${esc(u.email)}</div>
+      <div class="help">${esc(u.note)} · requested ${fmtTime(u.created)}</div></td>
+    <td><span class="pill ${u.is_active ? "done" : "queued"}">${u.is_active ? "active" : "pending"}</span></td>
+    <td><select data-f="plan" ${me ? "disabled" : ""}><option ${u.plan === "free" ? "selected" : ""}>free</option><option ${u.plan === "premium" ? "selected" : ""}>premium</option></select></td>
+    <td><input data-f="max_jobs" type="number" min="1" value="${u.max_jobs}"></td>
+    <td><input data-f="priority" type="number" min="0" value="${u.priority}"></td>
+    <td><input data-f="quota_gb" type="number" min="1" value="${u.quota_gb}"></td>
+    <td class="${u.usage_gb >= u.quota_gb ? "warn" : ""}">${u.usage_gb} GB</td>
+    <td class="help">${u.running} running<br>${u.queued} queued</td>
+    <td style="white-space:nowrap">${me ? "" : `
+      ${u.is_active ? `<button class="ghost" data-act="deactivate">Deactivate</button>` : `<button class="primary" data-act="approve">Approve</button>`}
+      <button class="ghost" data-act="${u.is_superuser ? "unadmin" : "admin"}">${u.is_superuser ? "Remove admin" : "Make admin"}</button>
+      <button class="danger" data-act="delete">${u.is_active ? "Delete" : "Reject"}</button>`}</td></tr>`; }).join("");
+  $$("#users-body tr").forEach(tr => {
+    const id = tr.dataset.id, name = $("b", tr).textContent;
+    $$("[data-f]", tr).forEach(inp => inp.onchange = async () => {
+      try { await post("/api/admin/users/" + id, { [inp.dataset.f]: inp.value }); toast(`${name}: ${inp.dataset.f} updated`); loadUsers(); }
+      catch (err) { toast(err.message, true); }
+    });
+    $$("[data-act]", tr).forEach(btn => btn.onclick = async () => {
+      const act = btn.dataset.act;
+      try {
+        if (act === "delete") {
+          if (!confirm(`Delete the account ${name}?`)) return;
+          const wipe = confirm(`Also delete ALL the data of ${name} (uploads, results)? This cannot be undone.\n\nOK = delete data too, Cancel = keep the data on disk`);
+          await api(`/api/admin/users/${id}?delete_data=${wipe}`, { method: "DELETE" });
+          toast(`${name} deleted${wipe ? " with all data" : " (data kept on disk)"}`);
+        } else {
+          await post("/api/admin/users/" + id, { approve: { is_active: true }, deactivate: { is_active: false },
+                                                admin: { is_superuser: true }, unadmin: { is_superuser: false } }[act]);
+        }
+        loadUsers();
+      } catch (err) { toast(err.message, true); }
+    });
   });
+  const st = await api("/api/admin/settings");
+  const labels = { free_max_jobs: "Free: analyses at the same time", free_quota_gb: "Free: storage quota (GB)",
+    premium_max_jobs: "Premium: analyses at the same time", premium_priority: "Premium: queue priority",
+    premium_quota_gb: "Premium: storage quota (GB)", max_running_jobs: "Server: analyses running at the same time" };
+  $("#settings").innerHTML = Object.entries(labels).map(([k, l]) => `<label>${l}<input data-s="${k}" type="number" min="0" value="${st[k]}"></label>`).join("") +
+    '<div class="help" style="grid-column:1/-1">Free/premium values are applied when a user is moved to that plan; each user can then be adjusted in the table.</div>';
+  $$("#settings [data-s]").forEach(inp => inp.onchange = async () => {
+    try { await post("/api/admin/settings", { [inp.dataset.s]: inp.value }); toast("Settings saved"); } catch (err) { toast(err.message, true); }
+  });
+  $("#terms-version").textContent = st.terms_version;
 }
+$("#terms-upload").onchange = async e => {
+  const fd = new FormData(); fd.append("pdf", e.target.files[0]); e.target.value = "";
+  try { const r = await api("/api/admin/terms", { method: "POST", body: fd }); toast("New terms published: " + r.version); loadUsers(); }
+  catch (err) { toast(err.message, true); }
+};
+$("#terms-accept").onclick = async () => { await post("/api/me/accept-terms", {}); $("#terms-dialog").close(); };
+$("#terms-logout").onclick = async () => { await fetch("/api/auth/logout", { method: "POST" }); location.href = "/login"; };
 $("#btn-logout").onclick = async () => { await fetch("/api/auth/logout", { method: "POST" }); location.href = "/login"; };
 $("#btn-password").onclick = () => { $("#pwd-msg").textContent = ""; $("#pwd-dialog").showModal(); };
 $("#pwd-cancel").onclick = () => $("#pwd-dialog").close();
@@ -540,6 +615,9 @@ $("#pwd-form").onsubmit = async e => {
   try {
     const info = await api("/api/info");
     ME = info; DATA_ROOT = info.data_root; HOME = info.home;
+    $("#plan").textContent = info.admin ? "admin" : info.plan; $("#plan").classList.toggle("premium", info.plan === "premium");
+    refreshQuota();
+    if (!info.terms_ok) { $("#terms-dialog").showModal(); $("#terms-dialog").oncancel = e => e.preventDefault(); }
     ROOTS = await api("/api/fs/roots");
     $("#whoami").textContent = info.user + (info.admin ? " (admin)" : "");
     $("#status").textContent = info.docker ? "" : "docker NOT reachable";

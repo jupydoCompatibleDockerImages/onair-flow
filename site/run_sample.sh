@@ -32,6 +32,15 @@ collect() {
 
 cleanup() { rm -rf "$W/c4gh" "$W/fastq" "$W/arc"; }
 
+# Shared disk: do not start a new sample unless MIN_FREE_GB are free (a big sample needs ~800 GB
+# of temporary files). Samples already past this point are not affected.
+MIN_FREE_GB=${MIN_FREE_GB:-1000}
+if [[ ! -f "$M/fetch.done" ]]; then
+  while (( $(df -BG --output=avail "$BASE" | tail -1 | tr -dc 0-9) < MIN_FREE_GB )); do
+    echo "[$S] $(date '+%F %T') waiting: less than ${MIN_FREE_GB} GB free on $(df --output=target "$BASE" | tail -1)"
+    sleep 1800
+  done
+fi
 step fetch   "$HERE/fetch.sh" "$S" "$W/c4gh"
 step decrypt "$HERE/modules/decrypt.sh" "$W/c4gh" "$W/fastq" "$BASE/secrets/cra_ega" "$BASE/secrets/c4gh_pass"
 rm -rf "$W/c4gh"   # encrypted copies no longer needed

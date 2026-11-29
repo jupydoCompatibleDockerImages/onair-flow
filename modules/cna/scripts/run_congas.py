@@ -3,7 +3,8 @@
 CONGASp (LatentCategorical) on the cells x bins count matrix, K selected by BIC.
 Clone copy numbers are projected back onto cells. Settings follow toolEval/3_congas.py.
 
-Usage: run_congas.py <count.rds> <out_dir> <fraction> <seed> <k_list e.g. 2,3,4> <steps>
+Usage: run_congas.py <count.rds> <out_dir> <fraction> <seed> <k_list e.g. 2,3,4> <steps> <barcodes.txt>
+(count.rds has no row names: rows follow barcodes.txt)
 Writes: calls.tsv.gz (cells x bins, -1/0/1 vs diploid), signal.tsv.gz (integer CN),
         clones.tsv (barcode, clone), model_selection.tsv
 """
@@ -28,10 +29,14 @@ count_rds, out = sys.argv[1], Path(sys.argv[2])
 frac, seed = float(sys.argv[3]), int(sys.argv[4])
 k_list = [int(k) for k in sys.argv[5].split(",")]
 steps = int(sys.argv[6])
+barcode_list = [l.strip() for l in open(sys.argv[7]) if l.strip()]
 MIN_FRAGS, MIN_BIN_OCC, HIDDEN_DIM = 500, 0.05, 5
 out.mkdir(parents=True, exist_ok=True)
 
 df = list(pyreadr.read_r(count_rds).values())[0]
+if len(barcode_list) != len(df):
+    sys.exit("barcodes and count matrix differ in length")
+df.index = barcode_list
 X = df.values.astype(np.int64)
 if frac < 1:
     X = np.random.default_rng(seed).binomial(X, frac)

@@ -1,0 +1,15 @@
+{
+  "name": "OnAir · CNA with a per-cell annotation (batch-ready)",
+  "description": "Normal cells from an annotation file, then the CNA consensus. For a batch: set inputdir to the folder of the cellranger-arc results of {sample} and run with a sample sheet.",
+  "nodes": [
+    {"id": "n1", "module": "onair_multiome/normal_from_annotation", "label": "normal cells (annotation)", "x": 60, "y": 80,
+     "values": {"sample": "{sample}"}},
+    {"id": "n2", "module": "onair_multiome/cna_consensus", "label": "CNA consensus", "x": 460, "y": 120,
+     "values": {"fragments": "atac_fragments.tsv.gz", "barcodes": "filtered_feature_bc_matrix/barcodes.tsv.gz",
+                "tools": "atacnv,epianeufinder,congas", "n_boot": "10", "boot_fraction": "0.8", "threads": "8",
+                "gain_thr": "1.05", "loss_thr": "0.95", "min_cell_frac": "0.3"}}
+  ],
+  "edges": [
+    {"from": "n1", "from_port": "normal_cells", "to": "n2", "to_port": "normal_barcodes"}
+  ]
+}

@@ -118,7 +118,8 @@ class BatchManager:
     def _save(self, b):
         (self.dir / f"{b['id']}.json").write_text(json.dumps(b, indent=1))
 
-    def submit(self, workflow: dict, rows: list[dict], parallel: int, owner: str, run_root: Path, check) -> dict:
+    def submit(self, workflow: dict, rows: list[dict], parallel: int, owner: str, run_root: Path, check,
+               limits: tuple[int, int] = (1, 0)) -> dict:
         missing = placeholders(workflow) - set(rows[0])
         if missing:
             raise ValueError("placeholders without a sample sheet column: " + ", ".join(sorted(missing)))
@@ -126,7 +127,7 @@ class BatchManager:
             check(fill(workflow, r))
         bid = time.strftime("batch-%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
         b = {"id": bid, "name": workflow.get("name", "workflow"), "owner": owner, "created": time.time(),
-             "status": "running", "parallel": max(1, int(parallel)), "workflow": workflow,
+             "status": "running", "parallel": max(1, int(parallel)), "workflow": workflow, "limits": list(limits),
              "run_root": str(run_root / bid),
              "rows": [{"sample": r["sample"], "values": r, "status": "waiting", "job": None, "attempts": 0} for r in rows]}
         with self.lock:
@@ -157,7 +158,8 @@ class BatchManager:
                 if r["status"] == "waiting":
                     try:
                         job = self.engine.submit_workflow(fill(b["workflow"], r["values"]), owner=b["owner"],
-                                                          run_root=Path(b["run_root"]), run_name=r["sample"])
+                                                          run_root=Path(b["run_root"]), run_name=r["sample"],
+                                                          limits=tuple(b.get("limits", (1, 0))))
                         r.update(job=job["id"], status="running", attempts=r["attempts"] + 1)
                         running += 1
                     except Exception as exc:  # noqa: BLE001 - keep the batch going, show the error on the row

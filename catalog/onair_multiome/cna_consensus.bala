@@ -51,8 +51,8 @@ default=atacnv,epianeufinder,congas
 #
 [parameter]
 name=n_boot
-description=Number of bootstrap replicates per tool (0 = no robustness analysis, equal-weight consensus)
-default=10
+description=Number of bootstrap replicates per tool (0 = no robustness analysis, equal-weight consensus). At least 20 for a reliable bootstrap support; fewer only for quick tests
+default=20
 #
 [parameter]
 name=boot_fraction

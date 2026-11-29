@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -18,8 +19,11 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
 from auth import (User, UserCreate, UserRead, UserUpdate, backend, current_admin, current_user, fastapi_users,
+                  save_service_settings, service_settings,
                   get_session, get_user_manager, init_db, limiter)
 import batch as batchmod
+from transfers import PART, Imports, Uploads
+import baryon_addon
 from bala import BalaError, parse
 from engine import Engine
 
@@ -118,9 +122,46 @@ async def change_password(req: Request, user: User = Depends(current_user), mana
     return {"ok": True}
 
 
-@app.get("/api/admin/users", response_model=list[UserRead])
+def usage_bytes(path: Path) -> int:
+    try:
+        r = subprocess.run(["du", "-sb", str(path)], capture_output=True, text=True, timeout=60)
+        return int(r.stdout.split()[0]) if r.returncode == 0 and r.stdout else 0
+    except (subprocess.TimeoutExpired, ValueError, IndexError):
+        return 0
+
+
+def limits(user: User) -> tuple[int, int]:
+    return (max(1, user.max_jobs or 1), user.priority or 0)
+
+
+def check_quota(user: User, extra_bytes: int = 0):
+    if user.is_superuser:
+        return
+    used = usage_bytes(home(user)) + extra_bytes
+    if used > (user.quota_gb or 0) * 1e9:
+        now = (used - extra_bytes) / 1e9
+        what = f"this would bring your data to {used / 1e9:.1f} GB" if extra_bytes else f"you are using {now:.1f} GB"
+        raise HTTPException(413, f"storage quota exceeded: {what}, your quota is {user.quota_gb} GB. "
+                                 "Delete some data or ask an administrator for more space")
+
+
+def require_terms(user: User):
+    if not user.is_superuser and user.terms_version != service_settings()["terms_version"]:
+        raise HTTPException(403, "Please accept the current terms of use first")
+
+
+@app.get("/api/admin/users")
 async def admin_users(_: User = Depends(current_admin), session=Depends(get_session)):
-    return (await session.execute(select(User).order_by(User.is_active, User.created.desc()))).scalars().all()
+    users = (await session.execute(select(User).order_by(User.is_active, User.created.desc()))).scalars().all()
+    out = []
+    for u in users:
+        d = UserRead.model_validate(u).model_dump(mode="json")
+        h = USERS_DIR / u.username
+        d["usage_gb"] = round(usage_bytes(h) / 1e9, 2) if h.exists() else 0
+        d["running"] = sum(1 for j in engine.jobs.values() if j.get("owner") == u.username and j["status"] == "running")
+        d["queued"] = sum(1 for j in engine.jobs.values() if j.get("owner") == u.username and j["status"] == "queued")
+        out.append(d)
+    return out
 
 
 @app.post("/api/admin/users/{uid}")
@@ -134,20 +175,106 @@ async def admin_update(uid: str, req: Request, admin: User = Depends(current_adm
     for k in ("is_active", "is_superuser"):
         if k in body:
             setattr(u, k, bool(body[k]))
+    if "plan" in body:
+        if body["plan"] not in ("free", "premium"):
+            raise HTTPException(400, "plan must be free or premium")
+        st = service_settings()
+        u.plan = body["plan"]
+        u.max_jobs = st[f"{u.plan}_max_jobs"]
+        u.priority = st["premium_priority"] if u.plan == "premium" else 0
+        u.quota_gb = st[f"{u.plan}_quota_gb"]
+    for k, lo, hi in (("max_jobs", 1, 100), ("priority", 0, 1000), ("quota_gb", 1, 100000)):
+        if k in body:
+            try:
+                v = int(body[k])
+            except (TypeError, ValueError):
+                raise HTTPException(400, f"{k} must be a number")
+            if not lo <= v <= hi:
+                raise HTTPException(400, f"{k} must be between {lo} and {hi}")
+            setattr(u, k, v)
     await session.commit()
+    engine.set_limits(u.username, *limits(u))
     return {"ok": True}
 
 
+def _delete_folder(path: Path):
+    """Remove a user's folder; files written by containers belong to root, so use a container."""
+    if not path.exists() or USERS_DIR not in path.resolve().parents:
+        return
+    subprocess.run(["docker", "run", "--rm", "-v", f"{path.parent}:/p", "alpine:3.20", "rm", "-rf", f"/p/{path.name}"],
+                   capture_output=True, timeout=3600)
+
+
 @app.delete("/api/admin/users/{uid}")
-async def admin_delete(uid: str, admin: User = Depends(current_admin), session=Depends(get_session)):
+async def admin_delete(uid: str, delete_data: bool = False, admin: User = Depends(current_admin),
+                       session=Depends(get_session)):
     u = await session.get(User, __import__("uuid").UUID(uid))
     if not u:
         raise HTTPException(404, "user not found")
     if u.id == admin.id:
         raise HTTPException(400, "you cannot delete yourself")
+    name = u.username
+    for j in list(engine.jobs.values()):
+        if j.get("owner") == name and j["status"] in ("running", "queued"):
+            engine.cancel(j["id"])
     await session.delete(u)
     await session.commit()
-    return {"ok": True}   # the user's folder is kept on disk
+    if delete_data:
+        _delete_folder(USERS_DIR / name)
+        shutil.rmtree(USER_WORKFLOWS / name, ignore_errors=True)
+    return {"ok": True, "data_deleted": delete_data}
+
+
+@app.get("/api/admin/settings")
+def get_settings(_: User = Depends(current_admin)):
+    return service_settings()
+
+
+@app.post("/api/admin/settings")
+async def set_settings(req: Request, _: User = Depends(current_admin)):
+    body = await req.json()
+    clean = {}
+    for k, v in body.items():
+        if k in ("terms_version",):
+            continue
+        try:
+            clean[k] = max(0, int(v))
+        except (TypeError, ValueError):
+            raise HTTPException(400, f"{k} must be a number")
+    return save_service_settings(clean)
+
+
+# ── terms of use ─────────────────────────────────────────────────────────────
+TERMS_DIR = DATA_ROOT / ".onair" / "terms"
+TERMS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+@app.get("/terms")
+def terms_pdf():
+    f = TERMS_DIR / f"terms_{service_settings()['terms_version']}.pdf"
+    return FileResponse(f if f.exists() else STATIC / "terms_placeholder.pdf", media_type="application/pdf",
+                        filename="OnAir_Flow_terms_of_use.pdf", content_disposition_type="inline")
+
+
+@app.post("/api/admin/terms")
+async def upload_terms(pdf: UploadFile = File(...), _: User = Depends(current_admin)):
+    data = await pdf.read()
+    if not data.startswith(b"%PDF"):
+        raise HTTPException(400, "the terms of use must be a PDF file")
+    version = time.strftime("%Y%m%d-%H%M%S")
+    (TERMS_DIR / f"terms_{version}.pdf").write_bytes(data)
+    s = service_settings()
+    s["terms_version"] = version
+    (DATA_ROOT / ".onair" / "service.json").write_text(json.dumps(s, indent=1))
+    return {"version": version}
+
+
+@app.post("/api/me/accept-terms")
+async def accept_terms(user: User = Depends(current_user), session=Depends(get_session)):
+    u = await session.get(User, user.id)
+    u.terms_version, u.terms_accepted_at = service_settings()["terms_version"], time.time()
+    await session.commit()
+    return {"ok": True}
 
 
 # ── pages ────────────────────────────────────────────────────────────────────
@@ -164,8 +291,11 @@ def login_page():
 @app.get("/api/info")
 def info(user: User = Depends(current_user)):
     docker_ok = subprocess.run(["docker", "info"], capture_output=True).returncode == 0
+    st = service_settings()
     return {"data_root": str(DATA_ROOT), "home": str(home(user)), "docker": docker_ok,
-            "user": user.username, "admin": user.is_superuser}
+            "user": user.username, "admin": user.is_superuser, "plan": user.plan, "max_jobs": user.max_jobs,
+            "quota_gb": user.quota_gb, "usage_gb": round(usage_bytes(home(user)) / 1e9, 2),
+            "terms_ok": user.is_superuser or user.terms_version == st["terms_version"], "terms_version": st["terms_version"]}
 
 
 # ── module catalog ───────────────────────────────────────────────────────────
@@ -191,8 +321,11 @@ def get_module(module_id: str):
     return parse(f.read_text(), str(f))
 
 
-engine = Engine(DATA_ROOT, get_module)
+engine = Engine(DATA_ROOT, get_module, max_running=lambda: max(1, service_settings()["max_running_jobs"]))
+engine.start_scheduler()
 batches = batchmod.BatchManager(engine, DATA_ROOT / ".onair")
+uploads = Uploads(DATA_ROOT / ".onair")
+imports = Imports(DATA_ROOT / ".onair")
 
 
 BARYON_LANGS = ["all", "python", "r", "bash", "nextflow", "streamflow", "galaxy"]
@@ -222,12 +355,15 @@ def modules(_: User = Depends(current_user)):
 async def upload_module(bala: UploadFile = File(...), _: User = Depends(current_admin)):
     """Admins only: a .bala decides which docker command runs on the host."""
     text = (await bala.read()).decode()
+    ok, errors, warns = baryon_addon.validate(text)
+    if not ok:
+        raise HTTPException(400, "Not a valid .bala (Baryon): " + "; ".join(errors))
     try:
         b = parse(text, bala.filename or "module.bala")
     except BalaError as e:
         raise HTTPException(400, str(e))
     (USER_MODULES / f"{b.name}.bala").write_text(text)
-    return {"id": f"user/{b.name}", "warnings": b.warnings}
+    return {"id": f"user/{b.name}", "warnings": warns + b.warnings}
 
 
 @app.get("/api/modules/export")
@@ -239,9 +375,7 @@ def export_module(id: str, lang: str = "all", function: bool = False, _: User = 
     if not f:
         raise HTTPException(404, "module not found")
     with tempfile.TemporaryDirectory() as tmp:
-        shutil.copy(f, tmp)
-        cmd = ["baryon", f.name, "-l", lang, "-w"] + (["-f"] if function else [])
-        r = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        r = baryon_addon.generate(f, lang, tmp, function)
         if r.returncode != 0:
             raise HTTPException(500, r.stdout + r.stderr)
         buf = io.BytesIO()
@@ -262,7 +396,7 @@ def fs_list(path: str = "", user: User = Depends(current_user)):
         raise HTTPException(404, "not a directory")
     entries = []
     for c in sorted(p.iterdir(), key=lambda c: (not c.is_dir(), c.name.lower())):
-        if c.name.startswith(".onair") or (p == DATA_ROOT and not user.is_superuser):
+        if c.name.startswith(".onair") or c.name.endswith(PART) or (p == DATA_ROOT and not user.is_superuser):
             continue
         try:
             st = c.stat()
@@ -294,6 +428,7 @@ async def fs_upload(dest: str = Form(...), files: list[UploadFile] = File(...), 
                     user: User = Depends(current_user)):
     """Upload files or whole folders; relpaths keeps the folder structure (webkitRelativePath)."""
     base = safe_path(dest, user, write=True)
+    check_quota(user)
     rels = json.loads(relpaths)
     saved = []
     for i, f in enumerate(files):
@@ -304,6 +439,76 @@ async def fs_upload(dest: str = Form(...), files: list[UploadFile] = File(...), 
             shutil.copyfileobj(f.file, out, length=8 << 20)
         saved.append(str(target))
     return {"saved": saved}
+
+
+# ── resumable uploads and URL imports ────────────────────────────────────────
+@app.post("/api/upload/init")
+async def upload_init(req: Request, user: User = Depends(current_user)):
+    body = await req.json()
+    size = int(body.get("size", -1))
+    if size < 0:
+        raise HTTPException(400, "size missing")
+    base = safe_path(body.get("dest", ""), user, write=True)
+    rel = (body.get("relpath") or "").lstrip("/")
+    if not rel or ".." in Path(rel).parts:
+        raise HTTPException(400, "invalid file name")
+    target = safe_path(str(base / rel), user, write=True)
+    info = uploads.init(user.username, target, size)
+    if not info["done"]:
+        check_quota(user, size - info["offset"])
+    return info
+
+
+@app.put("/api/upload/{uid}")
+async def upload_chunk(uid: str, request: Request, offset: int, user: User = Depends(current_user)):
+    m = uploads.get(uid, user.username)
+    if not m:
+        raise HTTPException(404, "unknown upload: start it again")
+    try:
+        r = await uploads.append(m, offset, request.stream())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if r.get("conflict"):
+        raise HTTPException(409, json.dumps({"offset": r["offset"]}))
+    return r
+
+
+@app.post("/api/fs/import")
+async def fs_import(req: Request, user: User = Depends(current_user)):
+    body = await req.json()
+    dest = safe_path(body.get("dest", ""), user, write=True)
+    check_quota(user)
+    free = max(0, (user.quota_gb or 0) * 1e9 - usage_bytes(home(user))) if not user.is_superuser else 1e15
+    try:
+        return imports.start(user.username, body.get("url", ""), dest, int(free))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/fs/imports")
+def fs_imports(user: User = Depends(current_user)):
+    return imports.list(None if user.is_superuser else user.username)[:50]
+
+
+@app.post("/api/fs/delete")
+def fs_delete(path: str = Form(...), user: User = Depends(current_user)):
+    p = safe_path(path, user, write=True)
+    if p in (home(user), DATA_ROOT, USERS_DIR) or p == home(user) / "runs":
+        raise HTTPException(400, "this folder cannot be deleted")
+    if not p.exists():
+        raise HTTPException(404, "not found")
+    if p.is_dir():
+        shutil.rmtree(p, ignore_errors=True)
+        if p.exists():   # files written by analysis containers belong to root
+            subprocess.run(["docker", "run", "--rm", "-v", f"{p.parent}:/p", "alpine:3.20", "rm", "-rf", f"/p/{p.name}"],
+                           capture_output=True, timeout=3600)
+    else:
+        try:
+            p.unlink()
+        except PermissionError:
+            subprocess.run(["docker", "run", "--rm", "-v", f"{p.parent}:/p", "alpine:3.20", "rm", "-f", f"/p/{p.name}"],
+                           capture_output=True, timeout=600)
+    return {"ok": not p.exists()}
 
 
 @app.get("/api/fs/download")
@@ -341,10 +546,12 @@ def _get_job(job_id: str, user: User) -> dict:
 
 @app.post("/api/run")
 async def run_module(req: Request, user: User = Depends(current_user)):
+    require_terms(user)
     body = await req.json()
     try:
         check_values(body["module"], body.get("values", {}), user)
-        return engine.submit_module(body["module"], body.get("values", {}), body.get("label", ""),
+        check_quota(user)
+        return engine.submit_module(body["module"], body.get("values", {}), body.get("label", ""), limits=limits(user),
                                     owner=user.username, run_root=home(user) / "runs")
     except BalaError as e:
         raise HTTPException(400, str(e))
@@ -352,12 +559,14 @@ async def run_module(req: Request, user: User = Depends(current_user)):
 
 @app.post("/api/workflows/run")
 async def run_workflow(req: Request, user: User = Depends(current_user)):
+    require_terms(user)
     wf = await req.json()
     try:
         if batchmod.placeholders(wf):
             raise HTTPException(400, "this workflow has {column} placeholders: run it as a batch")
         _check_workflow(wf, user)
-        return engine.submit_workflow(wf, owner=user.username, run_root=home(user) / "runs")
+        check_quota(user)
+        return engine.submit_workflow(wf, owner=user.username, run_root=home(user) / "runs", limits=limits(user))
     except BalaError as e:
         raise HTTPException(400, str(e))
 
@@ -394,13 +603,15 @@ async def batch_sheet(req: Request, _: User = Depends(current_user)):
 
 @app.post("/api/batch/run")
 async def batch_run(req: Request, user: User = Depends(current_user)):
+    require_terms(user)
     body = await req.json()
     rows = body.get("rows") or []
     if not rows:
         raise HTTPException(400, "no samples")
     try:
+        check_quota(user)
         b = batches.submit(body["workflow"], rows, body.get("parallel", 2), user.username,
-                           home(user) / "runs", lambda wf: _check_workflow(wf, user))
+                           home(user) / "runs", lambda wf: _check_workflow(wf, user), limits=limits(user))
     except (ValueError, BalaError) as e:
         raise HTTPException(400, str(e))
     return {"id": b["id"]}
@@ -493,10 +704,7 @@ async def export_workflow(req: Request, lang: str = "all", function: bool = Fals
             if not f:
                 raise HTTPException(400, f"module not found: {n['module']}")
             d = Path(tmp) / f"{n['id']}_{f.stem}"
-            d.mkdir()
-            shutil.copy(f, d)
-            cmd = ["baryon", f.name, "-l", lang, "-w"] + (["-f"] if function else [])
-            r = subprocess.run(cmd, cwd=d, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            r = baryon_addon.generate(f, lang, d, function)
             if r.returncode != 0:
                 raise HTTPException(500, f"{f.stem}: {r.stdout}{r.stderr}")
             for p in d.rglob("*"):
@@ -518,7 +726,14 @@ async def save_workflow(req: Request, user: User = Depends(current_user)):
 
 @app.get("/api/jobs")
 def jobs(user: User = Depends(current_user)):
-    return [{k: v for k, v in j.items() if k != "edges"} for j in engine.list() if _visible(j, user)]
+    out = []
+    for j in engine.list():
+        if _visible(j, user):
+            d = {k: v for k, v in j.items() if k != "edges"}
+            if j["status"] == "queued":
+                d["queue_position"] = engine.queue_position(j["id"])
+            out.append(d)
+    return out
 
 
 @app.get("/api/jobs/{job_id}")

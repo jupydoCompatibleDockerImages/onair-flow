@@ -18,7 +18,7 @@
     <button data-tab="users" class="hidden" id="tab-btn-users">Users <span id="pending-badge" class="badge hidden">0</span></button>
   </nav>
   <div id="status" class="status"></div>
-  <div class="usermenu"><span id="whoami"></span>
+  <div class="usermenu"><span id="plan" class="planbadge"></span><span id="quota" class="quota"></span><span id="whoami"></span>
     <button class="ghost" id="btn-password">Change password</button>
     <button class="ghost" id="btn-logout">Sign out</button></div>
 </header>
@@ -72,10 +72,13 @@
         <button id="fs-mkdir" class="ghost">New folder</button>
         <label class="btn ghost">Upload files<input type="file" id="fs-up-files" multiple hidden></label>
         <label class="btn primary">Upload folder<input type="file" id="fs-up-dir" webkitdirectory multiple hidden></label>
+        <button id="fs-import" class="ghost">Import from URL</button>
       </div>
+      <div class="help" style="margin:-4px 0 10px">Large files are uploaded in pieces: if the connection drops, upload the same file again and it resumes where it stopped.</div>
       <div id="upload-progress" class="progress hidden"><div></div><span></span></div>
       <table class="files"><thead><tr><th>Name</th><th>Size</th><th>Modified</th><th></th></tr></thead>
         <tbody id="fs-body"></tbody></table>
+      <div id="imports"></div>
     </div>
   </section>
 
@@ -89,9 +92,17 @@
   <section id="tab-users" class="tab">
     <div class="content wide">
       <h2>Users</h2>
-      <p class="desc">New sign-ups stay pending until an administrator approves them.</p>
-      <table class="files"><thead><tr><th>User</th><th>Email</th><th>Group / reason</th><th>Requested</th><th>Status</th><th></th></tr></thead>
+      <p class="desc">New sign-ups stay pending until an administrator approves them. Free users run one analysis at a
+        time; premium users run up to their limit and go first in the queue.</p>
+      <table class="files users"><thead><tr><th>User</th><th>Status</th><th>Plan</th><th>Max analyses</th><th>Priority</th>
+        <th>Quota GB</th><th>Used</th><th>Jobs</th><th></th></tr></thead>
         <tbody id="users-body"></tbody></table>
+      <h2 style="margin-top:28px">Service settings</h2>
+      <div class="settings" id="settings"></div>
+      <h2 style="margin-top:28px">Terms of use</h2>
+      <p class="desc">Current version: <b id="terms-version"></b> · <a href="/terms" target="_blank">open PDF</a>.
+        Uploading a new PDF asks every user to accept it again at the next visit.</p>
+      <label class="btn ghost">Upload new terms (PDF)<input type="file" id="terms-upload" accept="application/pdf" hidden></label>
     </div>
   </section>
 </main>
@@ -118,6 +129,17 @@
   </div>
   <div class="picker-foot"><label>Samples in parallel <input id="batch-par" type="number" min="1" value="2" style="width:70px"></label>
     <span class="spacer"></span><button class="ghost" id="batch-cancel">Close</button><button class="primary" id="batch-go" disabled>▶ Run batch</button></div>
+</dialog>
+
+<!-- terms -->
+<dialog id="terms-dialog">
+  <div class="picker-list" style="height:auto;padding:18px">
+    <b>Terms of use</b>
+    <p class="help">The terms of use of this service have been updated. Please read them and accept to continue.</p>
+    <p><a href="/terms" target="_blank">Open the terms of use (PDF)</a></p>
+    <div class="actions"><span class="spacer"></span><button class="ghost" id="terms-logout">Sign out</button>
+      <button class="primary" id="terms-accept">I accept</button></div>
+  </div>
 </dialog>
 
 <!-- change password -->

@@ -13,6 +13,8 @@
   .card label { display: block; font-size: 13px; margin: 12px 0 4px; }
   .card button { width: 100%; margin-top: 18px; padding: 9px; }
   .switch { text-align: center; margin-top: 14px; font-size: 13px; } .switch a { color: var(--accent); cursor: pointer; }
+  .terms { display: flex; gap: 8px; align-items: flex-start; margin-top: 14px !important; }
+  .terms input { width: auto; margin-top: 2px; } .terms a { color: var(--accent); }
   .msg { margin-top: 12px; font-size: 13px; } .msg.err { color: var(--err); } .msg.ok { color: var(--ok); }
 </style>
 </head>
@@ -35,6 +37,8 @@
     <label for="r-email">Email</label><input id="r-email" type="email" autocomplete="username" required>
     <label for="r-pass">Password (at least 10 characters)</label><input id="r-pass" type="password" minlength="10" autocomplete="new-password" required>
     <label for="r-note">Group / reason for the request</label><input id="r-note">
+    <label class="terms"><input type="checkbox" id="r-terms" required> I have read and accept the
+      <a href="/terms" target="_blank">terms of use</a></label>
     <button class="primary" type="submit">Send request</button>
     <div class="switch"><a data-go="login">Back to sign in</a></div>
   </form>
@@ -51,7 +55,8 @@ document.querySelectorAll("[data-go]").forEach(a => a.onclick = () => {
 });
 const detail = async r => { try { const d = (await r.json()).detail; return typeof d === "string" ? d : d?.reason || JSON.stringify(d); } catch { return r.statusText; } };
 const ERR = { REGISTER_USER_ALREADY_EXISTS: "An account with this email already exists",
-              REGISTER_USERNAME_ALREADY_EXISTS: "Username already taken" };
+              REGISTER_USERNAME_ALREADY_EXISTS: "Username already taken",
+              REGISTER_TERMS_NOT_ACCEPTED: "Please accept the terms of use" };
 $("#login").onsubmit = async e => {
   e.preventDefault();
   const r = await fetch("/api/auth/login", { method: "POST", body: new URLSearchParams({ username: $("#l-email").value, password: $("#l-pass").value }) });
@@ -61,7 +66,7 @@ $("#register").onsubmit = async e => {
   e.preventDefault();
   const r = await fetch("/api/auth/register", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email: $("#r-email").value, password: $("#r-pass").value, username: $("#r-user").value,
-                           full_name: $("#r-name").value, note: $("#r-note").value }) });
+                           full_name: $("#r-name").value, note: $("#r-note").value, accept_terms: $("#r-terms").checked }) });
   if (r.ok) { msg("Request sent. You will be able to sign in once an administrator approves it.", true); e.target.reset(); }
   else { const d = await detail(r); msg(ERR[d] || d); }
 };

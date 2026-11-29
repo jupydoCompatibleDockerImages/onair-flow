@@ -1,0 +1,38 @@
+[research]
+name=normal_from_annotation
+description=Normal-cell reference for the CNA module from a per-cell annotation you already have (e.g. the authors' annotation of a public dataset): use it instead of scATOMIC when annotations exist. File format (CSV/TSV, can be gzipped): column barcode (required, 10x barcode such as AAACAGCCAAGTTATC-1), sample (needed if the file holds several samples), normal (optional TRUE/FALSE; without it every listed cell is normal).
+#
+[run]
+command=docker run --rm
+script=python3 /opt/cna/normal_from_annotation.py
+image=onair/cna:0.1
+usage=<annotation> <outdir> <sample>
+#
+[directory]
+name=workdir
+description=Working folder
+flag=io
+mount=/workDir
+#
+[directory]
+name=outdir
+description=normal_barcodes.txt and normal_summary.tsv
+flag=out
+mount=/out
+#
+[file]
+name=annotation
+description=Per-cell annotation: columns barcode (required), sample, normal (optional)
+flag=ro
+format=annotation
+#
+[parameter]
+name=sample
+description=Sample whose normal cells are extracted ({sample} in a batch); all = the file holds one sample only
+default=all
+#
+[output]
+name=normal_cells
+path=normal_barcodes.txt
+format=barcodes
+description=Barcodes of the normal cells of the sample

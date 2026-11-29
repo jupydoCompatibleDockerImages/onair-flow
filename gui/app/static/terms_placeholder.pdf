@@ -1,0 +1,32 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 966 >>
+stream
+BT /F1 16 Tf 60 780 Td (OnAir Flow - Terms of Use \(PLACEHOLDER\)) Tj /F1 11 Tf 0 -18 Td () Tj 0 -18 Td (This document is a placeholder. Replace it with the real terms of use) Tj 0 -18 Td (from the Users > Service settings page of the GUI \(Upload terms PDF\).) Tj 0 -18 Td () Tj 0 -18 Td (The final terms should cover at least:) Tj 0 -18 Td (  1. Who may use the service and how accounts are approved.) Tj 0 -18 Td (  2. Data the user uploads: ownership, permitted data \(e.g. no identifiable) Tj 0 -18 Td (     patient data without approvals\), retention and deletion.) Tj 0 -18 Td (  3. Free and premium plans: queues, limits, storage quotas, fees.) Tj 0 -18 Td (  4. Availability: no guarantee of uptime or of results.) Tj 0 -18 Td (  5. Acceptable use: no misuse of the computing resources.) Tj 0 -18 Td (  6. Privacy: personal data processed \(name, email\) and contact for requests.) Tj 0 -18 Td (  7. Changes to these terms and how users are informed.) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000001258 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1328
+%%EOF

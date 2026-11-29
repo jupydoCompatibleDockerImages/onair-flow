@@ -67,27 +67,54 @@ Control the GUI with `./onair start | stop | restart | status | logs`.
 
 ---
 
-## Users and access
+## Running it as a service
 
-Accounts work like JupyterHub with NativeAuthenticator, on top of
-[FastAPI-Users](https://github.com/fastapi-users/fastapi-users):
+### Accounts
 
-- on the sign-in page anyone can **request access**; the account is created **inactive**;
-- an administrator approves, rejects, deactivates or promotes users in the **Users** tab (a badge shows
-  the pending requests);
-- passwords are stored as argon2 hashes (minimum 10 characters); the session is a signed JWT in an
-  `httpOnly`, `SameSite=Lax` cookie (12 h); repeated failed logins are blocked for 15 minutes;
-- every user works in `<data>/users/<username>/` (their runs go in `runs/`) and sees only their own
-  jobs; `<data>/examples` and `<data>/shared` are readable by everyone, writable by admins only;
-  administrators see all data and all jobs;
-- module inputs must be readable and outputs writable by the user; only administrators can upload
-  new `.bala` files (a `.bala` decides which docker command runs on the host).
+- Anyone can **request access** from the sign-in page; they must accept the **terms of use** (PDF).
+  The account stays pending until an administrator approves it in the **Users** tab.
+- Passwords: argon2 hashes, at least 10 characters. Session: signed cookie (`httpOnly`, 12 h).
+  Repeated failed logins are blocked for 15 minutes.
+- Each user works in `<data>/users/<username>/` and sees only their own data and jobs;
+  `<data>/examples` and `<data>/shared` are read-only for everyone. Only administrators can upload
+  new `.bala` files.
+- Administrators can approve, deactivate, promote or **delete an account, optionally with all its data**.
+- Command line: `./onair create-admin`, `./onair users`, `./onair reset-password EMAIL`.
 
-Command line: `./onair create-admin`, `./onair users`, `./onair reset-password EMAIL`.
+### Plans, queue and quotas
+
+| | free | premium |
+|---|---|---|
+| analyses at the same time | 1 (default) | N (default 3) |
+| priority in the queue | 0 | higher (default 10): goes first |
+| storage quota | 50 GB (default) | 500 GB (default) |
+
+Every analysis enters a **queue**: the next one to start is the highest-priority, oldest job whose
+owner is below their limit, as long as the server limit (*analyses running at the same time*) is not
+reached. Users see their position in the queue. Batches follow the same rules (a free user's samples
+run one at a time). All values are set in **Users → Service settings** (defaults applied when a user
+changes plan) and can be adjusted per user in the table. Payments are not handled: an administrator
+moves a user to premium.
+
+Resource caps for every analysis container: `ONAIR_MAX_MEMORY` (e.g. `16g`), `ONAIR_MAX_CPUS`
+(e.g. `6`), `ONAIR_MAX_CONTAINERS` (containers running at once), set in `onair.env`.
+
+### Terms of use
+
+The terms are a PDF shown at sign-up. A placeholder is included; upload the real one in
+**Users → Terms of use**: every user is asked to accept the new version at the next visit, and
+cannot start analyses until they do.
+
+### Getting data in
+
+- **Upload from the browser**, files or whole folders. Large files are sent in 64 MB pieces: if
+  the connection drops, uploading the same file again resumes where it stopped.
+- **Import from URL** (http, https, ftp): the server downloads the file into the current folder.
+  Addresses of private or local networks are refused.
+- Uploaded data appear immediately in the **Data** tab and in every *Browse* dialog of the modules
+  and workflows, and count toward the user's quota; users can delete their own files.
 
 Behind a public address, put the GUI behind an HTTPS reverse proxy and set `ONAIR_COOKIE_SECURE=true`.
-
----
 
 ## Using the GUI
 
@@ -128,30 +155,57 @@ Behind a public address, put the GUI behind an HTTPS reverse proxy and set `ONAI
 
 ## The CNA consensus module
 
-Input: a folder with the 10x ATAC fragment file and the cell barcodes (e.g. the cellranger-arc `outs`)
-and, optionally, the barcodes of normal cells (from `scatomic`) used by AtaCNV as diploid reference.
+Input: a folder with the 10x ATAC fragment file and the cell barcodes (e.g. the cellranger-arc
+`outs`) and, optionally, the barcodes of **normal cells**.
 
-1. **Count matrix** – unique fragments per cell in the 3 102 hg38 1 Mb bins of AtaCNV.
-2. **Tools** – AtaCNV (copy ratio, gain > 1.05, loss < 0.95), epiAneufinder (1 Mb windows,
-   loss/normal/gain), CONGASp (K = 2–4 chosen by BIC, clone copy numbers projected on the cells).
-   Settings follow the [toolEval](https://github.com/onAir-CNA/toolEval) benchmark.
-3. **Bootstrap robustness** – every tool is re-run on `n_boot` subsamples keeping each fragment with
-   probability `boot_fraction` (binomial thinning of the counts, equivalent to subsampling fragments).
-   Each replicate is compared with the full-data result: per-cell/bin agreement and Cohen's kappa,
-   agreement of the sample-level calls, correlation of the sample-level profile. Tools are ranked by
-   mean kappa.
-4. **Consensus** – per cell and bin, weighted vote of the tools (weights = robustness kappa; equal
-   weights when `n_boot = 0`). A call needs > 50 % of the weight, otherwise the bin is neutral.
-5. **Outputs** (`outdir`):
+### Normal cells: which reference to use
 
-| File | Content |
-|---|---|
-| `report.html` | robustness ranking, altered arms, genome-wide profile, heatmaps |
-| `robustness_summary.tsv`, `robustness_replicates.tsv` | robustness metrics per tool (mean ± sd) and per replicate |
-| `consensus_bins.tsv` | per bin: call and gain/loss cell fraction of every tool, bootstrap stability, consensus |
-| `consensus_arms.tsv` | per chromosome arm |
-| `consensus_cell_calls.tsv.gz`, `consensus_cell_support.tsv.gz` | per cell × bin consensus (−1/0/1) and its weighted support |
-| `tools/<tool>/full/`, `tools/<tool>/boot_XX/` | every result of every tool (`calls.tsv.gz`, `signal.tsv.gz`, …) |
+Only AtaCNV uses a reference (epiAneufinder and CONGASp do not); it is optional but improves the
+calls. Choose in this order:
+
+1. **You have a per-cell annotation** (yours or the authors' of a public dataset) →
+   `normal_from_annotation` → `cna_consensus`.
+2. **No annotation, solid tumour** → `scatomic` → `cna_consensus` (scATOMIC is trained on solid
+   tumours; it does not recognise malignant cells of blood cancers).
+3. **Otherwise** (e.g. lymphoma, leukaemia without annotation) → `cna_consensus` without
+   `normal_barcodes`: AtaCNV selects a normal reference automatically.
+
+**Annotation format** (CSV or TSV, may be gzipped, one row per cell, header required):
+
+| column | required | content |
+|---|---|---|
+| `barcode` | yes | cell barcode as in the 10x output, e.g. `AAACAGCCAAGTTATC-1` |
+| `sample` | if the file holds several samples | sample name, e.g. `1015-02_1_1` (use `{sample}` in a batch) |
+| `normal` | no | `TRUE`/`FALSE`; without it every listed cell is normal |
+
+Other columns are ignored. The module stops with a clear message when a column is missing, the
+sample is not in the file (the available samples are listed) or a value is not valid; with fewer
+than 30 normal cells AtaCNV falls back to its automatic reference.
+
+### Steps
+
+1. **Count matrix** – unique fragments per cell in the hg38 1 Mb bins of AtaCNV.
+2. **Tools** – AtaCNV (copy ratio, gain > 1.05, loss < 0.95), epiAneufinder (1 Mb windows),
+   CONGASp (K = 2–4 by BIC, clone copy numbers projected on the cells). Settings follow
+   [toolEval](https://github.com/onAir-CNA/toolEval).
+3. **Bootstrap** – each tool is re-run on `n_boot` subsamples of the fragments (`boot_fraction`
+   kept). Stability = agreement (Cohen's kappa) between each replicate and the full data: it tells
+   which tool is the most reproducible on *this* sample (reproducibility, not accuracy).
+4. **Consensus** – per cell and bin, vote of the tools weighted by stability; autosomes only.
+
+### Report (`report.html`, one page)
+
+- **Data checks** – median fragments per cell against the minimum validated in the toolEval
+  coverage analysis for AtaCNV (DV90 subsampled to 25–67 % depth: ~12,000 median fragments per
+  cell); below it, per-cell calls are noisy and the sample-level results should be used. No
+  validated threshold yet for epiAneufinder and CONGASp. Also states whether AtaCNV used the given
+  normal cells or its automatic reference.
+- **Tools** – stability of each tool, its weight in the consensus, the most stable one.
+- **Altered chromosome arms** and **one genome-wide profile**.
+
+Files: `consensus_bins.tsv` (per 1 Mb bin, every tool and the consensus), `consensus_arms.tsv`,
+`consensus_cell_calls.tsv.gz` (per cell × bin), `robustness_summary.tsv`, and every tool's own
+results in `tools/<tool>/full/` and `tools/<tool>/boot_XX/`.
 
 ---
 

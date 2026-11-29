@@ -1,15 +1,19 @@
 #!/usr/bin/env Rscript
 # AtaCNV on a cells x bins count matrix (optionally binomially thinned for bootstrap).
-# Usage: run_atacnv.R <count.rds> <out_dir> <normal_barcodes|none> <fraction> <seed> <gain_thr> <loss_thr>
+# Usage: run_atacnv.R <count.rds> <out_dir> <normal_barcodes|none> <fraction> <seed> <gain_thr> <loss_thr> <barcodes.txt>
+# count.rds has no row names (written by pyreadr): rows follow barcodes.txt
 # Writes: calls.tsv.gz (cells x bins, -1/0/1), signal.tsv.gz (copy ratio)
 suppressPackageStartupMessages(library(AtaCNV))
 a <- commandArgs(TRUE)
 count_rds <- a[1]; out <- a[2]; normal_f <- a[3]
 frac <- as.numeric(a[4]); seed <- as.integer(a[5])
-gain_thr <- as.numeric(a[6]); loss_thr <- as.numeric(a[7])
+gain_thr <- as.numeric(a[6]); loss_thr <- as.numeric(a[7]); barcodes_f <- a[8]
 dir.create(file.path(out, "tmp"), recursive = TRUE, showWarnings = FALSE)
 
 count <- as.matrix(readRDS(count_rds))
+bc <- readLines(barcodes_f)
+if (length(bc) != nrow(count)) stop("barcodes and count matrix differ in length")
+rownames(count) <- bc
 if (frac < 1) {  # binomial thinning == keeping each fragment with probability frac
   set.seed(seed)
   count[] <- rbinom(length(count), size = as.vector(count), prob = frac)

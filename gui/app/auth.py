@@ -19,8 +19,8 @@ from fastapi import Depends, HTTPException, Request
 from fastapi_users import BaseUserManager, FastAPIUsers, InvalidPasswordException, UUIDIDMixin, schemas
 from fastapi_users.authentication import AuthenticationBackend, CookieTransport, JWTStrategy
 from fastapi_users_db_sqlalchemy import SQLAlchemyBaseUserTableUUID, SQLAlchemyUserDatabase
-from pydantic import field_validator
-from sqlalchemy import Boolean, Float, String, select
+from pydantic import Field, field_validator
+from sqlalchemy import Boolean, Float, Integer, String, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -54,15 +54,31 @@ class User(SQLAlchemyBaseUserTableUUID, Base):
     full_name: Mapped[str] = mapped_column(String(128), default="")
     note: Mapped[str] = mapped_column(String(500), default="")
     created: Mapped[float] = mapped_column(Float, default=time.time)
+    # service plan: free users run one analysis at a time; premium users run max_jobs and go first
+    plan: Mapped[str] = mapped_column(String(16), default="free")
+    max_jobs: Mapped[int] = mapped_column(Integer, default=1)
+    priority: Mapped[int] = mapped_column(Integer, default=0)
+    quota_gb: Mapped[int] = mapped_column(Integer, default=50)
+    terms_version: Mapped[str] = mapped_column(String(32), default="")
+    terms_accepted_at: Mapped[float] = mapped_column(Float, default=0)
 
 
 engine = create_async_engine(f"sqlite+aiosqlite:///{STATE / 'users.db'}")
 session_maker = async_sessionmaker(engine, expire_on_commit=False)
 
 
+NEW_COLUMNS = {"plan": "VARCHAR(16) DEFAULT 'free'", "max_jobs": "INTEGER DEFAULT 1", "priority": "INTEGER DEFAULT 0", "quota_gb": "INTEGER DEFAULT 50",
+               "terms_version": "VARCHAR(32) DEFAULT ''", "terms_accepted_at": "FLOAT DEFAULT 0"}
+
+
 async def init_db():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # lightweight migration for databases created by older versions
+        have = {r[1] for r in (await conn.execute(text("PRAGMA table_info(users)"))).fetchall()}
+        for col, ddl in NEW_COLUMNS.items():
+            if col not in have:
+                await conn.execute(text(f"ALTER TABLE users ADD COLUMN {col} {ddl}"))
     (STATE / "users.db").chmod(0o600)
 
 
@@ -80,12 +96,40 @@ class UserRead(schemas.BaseUser[uuid.UUID]):
     full_name: str = ""
     note: str = ""
     created: float = 0
+    plan: str = "free"
+    max_jobs: int = 1
+    priority: int = 0
+    quota_gb: int = 50
+    terms_version: str = ""
+    terms_accepted_at: float = 0
+
+
+import json as _json
+
+SETTINGS_FILE = STATE / "service.json"
+DEFAULT_SETTINGS = {"free_max_jobs": 1, "premium_max_jobs": 3, "premium_priority": 10,
+                    "free_quota_gb": 50, "premium_quota_gb": 500,
+                    "max_running_jobs": 4, "terms_version": "draft"}
+
+
+def service_settings() -> dict:
+    try:
+        return {**DEFAULT_SETTINGS, **_json.loads(SETTINGS_FILE.read_text())}
+    except (FileNotFoundError, ValueError):
+        return dict(DEFAULT_SETTINGS)
+
+
+def save_service_settings(new: dict) -> dict:
+    s = {**service_settings(), **{k: v for k, v in new.items() if k in DEFAULT_SETTINGS}}
+    SETTINGS_FILE.write_text(_json.dumps(s, indent=1))
+    return s
 
 
 class UserCreate(schemas.BaseUserCreate):
     username: str
     full_name: str = ""
     note: str = ""
+    accept_terms: bool = Field(False, exclude=True)   # checked at sign-up, not stored as such
 
     @field_validator("username")
     @classmethod
@@ -115,7 +159,16 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
         exists = await self.user_db.session.execute(select(User).where(User.username == user_create.username))
         if exists.scalar_one_or_none():
             raise HTTPException(400, "REGISTER_USERNAME_ALREADY_EXISTS")
-        return await super().create(user_create, safe, request)
+        if safe and not user_create.accept_terms:
+            raise HTTPException(400, "REGISTER_TERMS_NOT_ACCEPTED")
+        user = await super().create(user_create, safe, request)
+        defaults = service_settings()
+        user.max_jobs = defaults["free_max_jobs"]
+        user.quota_gb = defaults["free_quota_gb"]
+        if user_create.accept_terms:
+            user.terms_version, user.terms_accepted_at = defaults["terms_version"], time.time()
+        await self.user_db.session.commit()
+        return user
 
 
 async def get_user_manager(user_db=Depends(get_user_db)):
