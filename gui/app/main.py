@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
@@ -23,12 +23,13 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
-from auth import (COOKIE_SECURE, User, UserCreate, UserRead, UserUpdate, backend, current_admin, current_user, fastapi_users,
+from auth import (COOKIE_SECURE, REQUIRE_2FA, SECRET, User, UserCreate, UserRead, UserUpdate, backend, current_admin, current_user, fastapi_users,
                   save_service_settings, service_settings,
                   get_session, get_user_manager, init_db)
 import batch as batchmod
 from transfers import PART, Imports, Uploads
 import baryon_addon
+import twofa
 from bala import BalaError, parse
 from engine import Engine
 
@@ -117,14 +118,69 @@ def check_values(module_id: str, values: dict, user: User):
 # ── auth endpoints ───────────────────────────────────────────────────────────
 @app.post("/api/auth/login")
 @limiter.limit("10/15minutes")
-async def login(request: Request, credentials: OAuth2PasswordRequestForm = Depends(),
+async def login(request: Request, credentials: OAuth2PasswordRequestForm = Depends(), otp: str = Form(""),
                 manager=Depends(get_user_manager), strategy=Depends(backend.get_strategy)):
+    """Password, then the second factor: a code of the authenticator app or a recovery code.
+    Accounts without a second factor yet get a short-lived token to enrol (QR code) before any session."""
     user = await manager.authenticate(credentials)
     if user is None:
         raise HTTPException(400, "Wrong email or password")
     if not user.is_active:
         raise HTTPException(403, "Your account is waiting for approval by an administrator")
+    if not user.totp_enabled:
+        if REQUIRE_2FA:
+            return JSONResponse({"detail": "OTP_SETUP_REQUIRED",
+                                 "token": twofa.challenge_token(str(user.id), "setup", SECRET)}, status_code=401)
+        return await backend.login(strategy, user)
+    if not otp:
+        return JSONResponse({"detail": "OTP_REQUIRED"}, status_code=401)
+    step = twofa.verify_code(user.totp_secret, otp, user.totp_last)
+    if step is not None:
+        await manager.user_db.update(user, {"totp_last": step})
+    else:
+        rest = twofa.use_recovery_code(user.recovery_codes, otp)
+        if rest is None:
+            raise HTTPException(400, "Wrong or already used code")
+        await manager.user_db.update(user, {"recovery_codes": rest})
     return await backend.login(strategy, user)
+
+
+async def _setup_user(token: str, manager) -> User:
+    uid = twofa.read_challenge(token, "setup", SECRET)
+    user = await manager.user_db.get(__import__("uuid").UUID(uid)) if uid else None
+    if user is None or not user.is_active or user.totp_enabled:
+        raise HTTPException(400, "This sign-in has expired: sign in again")
+    return user
+
+
+@app.post("/api/auth/2fa/setup")
+@limiter.limit("10/15minutes")
+async def twofa_setup(request: Request, manager=Depends(get_user_manager)):
+    """QR code of a new secret for the authenticator app (the account stays without 2FA until confirmed)."""
+    user = await _setup_user((await request.json()).get("token", ""), manager)
+    secret = twofa.new_secret()
+    await manager.user_db.update(user, {"totp_secret": secret, "totp_last": 0})
+    uri = twofa.provisioning_uri(secret, user.email)
+    return {"qr": twofa.qr_data_uri(uri), "secret": secret}
+
+
+@app.post("/api/auth/2fa/enable")
+@limiter.limit("10/15minutes")
+async def twofa_enable(request: Request, manager=Depends(get_user_manager), strategy=Depends(backend.get_strategy)):
+    """Confirm the first code: 2FA is on, the recovery codes are shown once, the user is signed in."""
+    body = await request.json()
+    user = await _setup_user(body.get("token", ""), manager)
+    step = twofa.verify_code(user.totp_secret, body.get("code", ""), 0)
+    if step is None:
+        raise HTTPException(400, "Wrong code: check the time of your phone and try again")
+    codes, hashes = twofa.new_recovery_codes()
+    await manager.user_db.update(user, {"totp_enabled": True, "totp_last": step, "recovery_codes": hashes})
+    session = await backend.login(strategy, user)
+    resp = JSONResponse({"recovery_codes": codes})
+    for k, v in session.headers.items():
+        if k.lower() == "set-cookie":
+            resp.headers.append("set-cookie", v)
+    return resp
 
 
 @app.post("/api/auth/logout")
@@ -212,6 +268,8 @@ async def admin_update(uid: str, req: Request, admin: User = Depends(current_adm
     for k in ("is_active", "is_superuser"):
         if k in body:
             setattr(u, k, bool(body[k]))
+    if body.get("reset_2fa"):              # lost phone: the user enrols again at the next sign-in
+        u.totp_enabled, u.totp_secret, u.totp_last, u.recovery_codes = False, "", 0, ""
     if "plan" in body:
         if body["plan"] not in ("free", "premium"):
             raise HTTPException(400, "plan must be free or premium")

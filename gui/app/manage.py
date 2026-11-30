@@ -4,6 +4,7 @@ Command-line user management (run inside the GUI container, see ./onair create-a
   python manage.py create-admin          interactive: email, username, password
   python manage.py list
   python manage.py reset-password EMAIL
+  python manage.py reset-2fa EMAIL       lost phone: the user sets up the authenticator again at the next sign-in
 """
 import asyncio
 import getpass
@@ -51,6 +52,10 @@ async def main(cmd: str, args: list[str]):
             from auth import UserUpdate
             await manager.update(UserUpdate(password=ask_password()), u, safe=False)
             print("Password updated.")
+        elif cmd == "reset-2fa" and args:
+            u = await manager.get_by_email(args[0])
+            await manager.user_db.update(u, {"totp_enabled": False, "totp_secret": "", "totp_last": 0, "recovery_codes": ""})
+            print("Two-factor authentication reset: it will be set up again at the next sign-in.")
         else:
             sys.exit(__doc__)
 

@@ -550,7 +550,8 @@ async function loadUsers() {
     return `<tr data-id="${u.id}">
     <td><b>${esc(u.username)}</b>${u.is_superuser ? ' <span class="tag">admin</span>' : ""}<div class="help">${esc(u.full_name)} · ${esc(u.email)}</div>
       <div class="help">${esc(u.note)} · requested ${fmtTime(u.created)}</div></td>
-    <td><span class="pill ${u.is_active ? "done" : "queued"}">${u.is_active ? "active" : "pending"}</span></td>
+    <td><span class="pill ${u.is_active ? "done" : "queued"}">${u.is_active ? "active" : "pending"}</span>
+      <div class="help">2FA ${u.totp_enabled ? "on" : "off"}</div></td>
     <td><select data-f="plan" ${me ? "disabled" : ""}><option ${u.plan === "free" ? "selected" : ""}>free</option><option ${u.plan === "premium" ? "selected" : ""}>premium</option></select></td>
     <td><input data-f="max_jobs" type="number" min="1" value="${u.max_jobs}"></td>
     <td><input data-f="priority" type="number" min="0" value="${u.priority}"></td>
@@ -560,6 +561,7 @@ async function loadUsers() {
     <td style="white-space:nowrap">${me ? "" : `
       ${u.is_active ? `<button class="ghost" data-act="deactivate">Deactivate</button>` : `<button class="primary" data-act="approve">Approve</button>`}
       <button class="ghost" data-act="${u.is_superuser ? "unadmin" : "admin"}">${u.is_superuser ? "Remove admin" : "Make admin"}</button>
+      ${u.totp_enabled ? `<button class="ghost" data-act="reset2fa" title="Lost phone: the user sets up the authenticator again at the next sign-in">Reset 2FA</button>` : ""}
       <button class="danger" data-act="delete">${u.is_active ? "Delete" : "Reject"}</button>`}</td></tr>`; }).join("");
   $$("#users-body tr").forEach(tr => {
     const id = tr.dataset.id, name = $("b", tr).textContent;
@@ -576,8 +578,10 @@ async function loadUsers() {
           await api(`/api/admin/users/${id}?delete_data=${wipe}`, { method: "DELETE" });
           toast(`${name} deleted${wipe ? " with all data" : " (data kept on disk)"}`);
         } else {
+          if (act === "reset2fa" && !confirm(`Reset the two-factor authentication of ${name}? They will set it up again at the next sign-in.`)) return;
           await post("/api/admin/users/" + id, { approve: { is_active: true }, deactivate: { is_active: false },
-                                                admin: { is_superuser: true }, unadmin: { is_superuser: false } }[act]);
+                                                admin: { is_superuser: true }, unadmin: { is_superuser: false },
+                                                reset2fa: { reset_2fa: true } }[act]);
         }
         loadUsers();
       } catch (err) { toast(err.message, true); }

@@ -15,6 +15,9 @@
   .switch { text-align: center; margin-top: 14px; font-size: 13px; } .switch a { color: var(--accent); cursor: pointer; }
   .terms { display: flex; gap: 8px; align-items: flex-start; margin-top: 14px !important; }
   .terms input { width: auto; margin-top: 2px; } .terms a { color: var(--accent); }
+  .qr { display: block; margin: 8px auto; width: 200px; height: 200px; background: #fff; border-radius: 8px; }
+  .codes { background: var(--bg); padding: 12px; border-radius: 8px; font-size: 15px; line-height: 1.6; text-align: center; user-select: all; }
+  .help code { user-select: all; word-break: break-all; }
   .msg { margin-top: 12px; font-size: 13px; } .msg.err { color: var(--err); } .msg.ok { color: var(--ok); }
 </style>
 </head>
@@ -29,6 +32,29 @@
     <button class="primary" type="submit">Sign in</button>
     <div class="switch">No account yet? <a data-go="register">Request access</a></div>
   </form>
+
+  <form id="otp" class="hidden">
+    <p>Enter the 6-digit code of your authenticator app (or a recovery code).</p>
+    <label for="o-code">Code</label><input id="o-code" autocomplete="one-time-code" inputmode="numeric" required>
+    <button class="primary" type="submit">Verify</button>
+    <div class="switch"><a data-go="login">Back to sign in</a></div>
+  </form>
+
+  <form id="setup" class="hidden">
+    <p>Two-factor authentication is required. Scan this QR code with an authenticator app
+      (Google Authenticator, Microsoft Authenticator, FreeOTP…), then enter the code it shows.</p>
+    <img id="s-qr" alt="QR code for the authenticator app" class="qr">
+    <div class="help">Cannot scan? Enter this key in the app: <code id="s-secret"></code></div>
+    <label for="s-code">Code from the app</label><input id="s-code" autocomplete="one-time-code" inputmode="numeric" required>
+    <button class="primary" type="submit">Turn on and sign in</button>
+  </form>
+
+  <div id="recovery" class="hidden">
+    <p>Two-factor authentication is on. Save these recovery codes somewhere safe: each one lets you sign in
+      once if you lose your phone. They will not be shown again.</p>
+    <pre id="r-codes" class="codes"></pre>
+    <button class="primary" id="r-done" type="button">I saved them, continue</button>
+  </div>
 
   <form id="register" class="hidden">
     <p>Your request will be reviewed by an administrator.</p>

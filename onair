@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Start / stop the OnAir Flow GUI container and manage its users.
-# Usage: ./onair start|stop|restart|status|logs|create-admin|users|reset-password EMAIL
+# Usage: ./onair start|stop|restart|status|logs|create-admin|users|reset-password EMAIL|reset-2fa EMAIL
 set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 [[ -f "$REPO/onair.env" ]] && source "$REPO/onair.env"
@@ -8,7 +8,19 @@ DATA=${ONAIR_DATA:-$HOME/onair-data}
 PORT=${ONAIR_PORT:-3000}
 # ONAIR_BIND=127.0.0.1 keeps the GUI reachable only from this machine (e.g. behind a reverse proxy with HTTPS)
 BIND=${ONAIR_BIND:-0.0.0.0}
-# HTTPS served by the GUI itself: certificate and key files (PEM)
+# HTTPS served by the GUI itself: certificate and key files (PEM), or ONAIR_TLS=self-signed to create one here
+# (browsers show a warning the first time; the connection is encrypted all the same)
+if [[ "${ONAIR_TLS:-}" == self-signed && -z "${ONAIR_TLS_CERT:-}" ]]; then
+  ONAIR_TLS_CERT=$REPO/tls/cert.pem ONAIR_TLS_KEY=$REPO/tls/key.pem
+  if [[ ! -s $ONAIR_TLS_CERT ]]; then
+    command -v openssl >/dev/null || { echo "openssl is needed to create the certificate" >&2; exit 1; }
+    mkdir -p "$REPO/tls"; host=$(hostname -f 2>/dev/null || hostname)
+    san="DNS:$host,DNS:localhost$(for ip in $(hostname -I 2>/dev/null); do [[ $ip == *:* ]] || printf ',IP:%s' "$ip"; done)"
+    (umask 077; openssl req -x509 -newkey rsa:3072 -sha256 -days 825 -nodes -subj "/CN=$host" -addext "subjectAltName=$san" \
+       -keyout "$ONAIR_TLS_KEY" -out "$ONAIR_TLS_CERT" 2>/dev/null)
+    echo "self-signed certificate created in $REPO/tls (valid 825 days)"
+  fi
+fi
 TLS=()
 if [[ -n "${ONAIR_TLS_CERT:-}" ]]; then
   TLS=(-v "$ONAIR_TLS_CERT:/tls/cert.pem:ro" -v "${ONAIR_TLS_KEY:?set ONAIR_TLS_KEY too}:/tls/key.pem:ro"
@@ -30,7 +42,7 @@ start() {
     --user "$(id -u):$(id -g)" --group-add "$(stat -c %g $SOCK)" -e HOME=/tmp \
     -v $SOCK:$SOCK \
     -v "$DATA:$DATA" -e ONAIR_DATA="$DATA" -e ONAIR_MAX_PARALLEL="${ONAIR_MAX_PARALLEL:-2}" -e ONAIR_MAX_CONTAINERS="${ONAIR_MAX_CONTAINERS:-4}" \
-    -e ONAIR_MAX_MEMORY="${ONAIR_MAX_MEMORY:-}" -e ONAIR_MAX_CPUS="${ONAIR_MAX_CPUS:-}" -e ONAIR_COOKIE_SECURE="${ONAIR_COOKIE_SECURE:-false}" \
+    -e ONAIR_MAX_MEMORY="${ONAIR_MAX_MEMORY:-}" -e ONAIR_MAX_CPUS="${ONAIR_MAX_CPUS:-}" -e ONAIR_COOKIE_SECURE="${ONAIR_COOKIE_SECURE:-false}" -e ONAIR_REQUIRE_2FA="${ONAIR_REQUIRE_2FA:-true}" \
     onair/flow-gui:0.1 >/dev/null
   for _ in $(seq 1 30); do
     curl -skf "$SCHEME://localhost:$PORT/login" >/dev/null 2>&1 && { echo "OnAir Flow running: $SCHEME://localhost:$PORT"; return; }
@@ -48,5 +60,6 @@ case ${1:-} in
   create-admin) docker exec -it $NAME python manage.py create-admin ;;
   users) docker exec $NAME python manage.py list ;;
   reset-password) docker exec -it $NAME python manage.py reset-password "${2:?email}" ;;
+  reset-2fa) docker exec $NAME python manage.py reset-2fa "${2:?email}" ;;
   *) echo "usage: $0 start|stop|restart|status|logs|create-admin|users|reset-password EMAIL"; exit 2 ;;
 esac

@@ -142,8 +142,17 @@ Passwords and the session cookie must travel over HTTPS. Two ways, set in `onair
       }
   }
   ```
-- **HTTPS served by the GUI itself** (no proxy): `ONAIR_TLS_CERT=/path/cert.pem` and `ONAIR_TLS_KEY=/path/key.pem`
-  (the secure cookie is then switched on automatically).
+- **HTTPS served by the GUI itself** (no proxy): `ONAIR_TLS_CERT=/path/cert.pem` and `ONAIR_TLS_KEY=/path/key.pem`,
+  or `ONAIR_TLS=self-signed` to create a certificate in `tls/` (browsers warn the first time; the connection is
+  encrypted all the same). The secure cookie is then switched on automatically.
+
+### Two-factor authentication
+
+Every account signs in with its password **and** a 6-digit code from an authenticator app (TOTP, RFC 6238:
+Google or Microsoft Authenticator, FreeOTP, …). At the first sign-in the user scans a QR code and receives ten
+single-use recovery codes. Lost phone: an administrator clicks *Reset 2FA* in the Users tab (or
+`./onair reset-2fa EMAIL`) and the user sets it up again at the next sign-in. `ONAIR_REQUIRE_2FA=false` turns the
+requirement off.
 
 The rate limits on sign-in and sign-up count per client address: with a proxy, set `ONAIR_TRUSTED_PROXIES`, or
 all users would share one counter. Every page is sent with a Content-Security-Policy and the usual security headers.

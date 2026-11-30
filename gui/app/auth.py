@@ -27,6 +27,8 @@ STATE = Path(os.environ.get("ONAIR_DATA", "/data")).resolve() / ".onair"
 STATE.mkdir(parents=True, exist_ok=True)
 SESSION_HOURS = int(os.environ.get("ONAIR_SESSION_HOURS", "12"))
 COOKIE_SECURE = os.environ.get("ONAIR_COOKIE_SECURE", "false").lower() == "true"
+# every account must use a second factor (authenticator app) to sign in
+REQUIRE_2FA = os.environ.get("ONAIR_REQUIRE_2FA", "true").lower() == "true"
 USERNAME_RE = re.compile(r"^[a-z][a-z0-9_]{2,31}$")
 
 
@@ -60,6 +62,11 @@ class User(SQLAlchemyBaseUserTableUUID, Base):
     quota_gb: Mapped[int] = mapped_column(Integer, default=50)
     terms_version: Mapped[str] = mapped_column(String(32), default="")
     terms_accepted_at: Mapped[float] = mapped_column(Float, default=0)
+    # two-factor authentication (TOTP): secret, enrolled or not, last used time step, hashed recovery codes
+    totp_secret: Mapped[str] = mapped_column(String(64), default="")
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    totp_last: Mapped[int] = mapped_column(Integer, default=0)
+    recovery_codes: Mapped[str] = mapped_column(String(2000), default="")
 
 
 engine = create_async_engine(f"sqlite+aiosqlite:///{STATE / 'users.db'}")
@@ -67,7 +74,9 @@ session_maker = async_sessionmaker(engine, expire_on_commit=False)
 
 
 NEW_COLUMNS = {"plan": "VARCHAR(16) DEFAULT 'free'", "max_jobs": "INTEGER DEFAULT 1", "priority": "INTEGER DEFAULT 0", "quota_gb": "INTEGER DEFAULT 50",
-               "terms_version": "VARCHAR(32) DEFAULT ''", "terms_accepted_at": "FLOAT DEFAULT 0"}
+               "terms_version": "VARCHAR(32) DEFAULT ''", "terms_accepted_at": "FLOAT DEFAULT 0",
+               "totp_secret": "VARCHAR(64) DEFAULT ''", "totp_enabled": "BOOLEAN DEFAULT 0", "totp_last": "INTEGER DEFAULT 0",
+               "recovery_codes": "VARCHAR(2000) DEFAULT ''"}
 
 
 async def init_db():
@@ -101,6 +110,7 @@ class UserRead(schemas.BaseUser[uuid.UUID]):
     quota_gb: int = 50
     terms_version: str = ""
     terms_accepted_at: float = 0
+    totp_enabled: bool = False
 
 
 import json as _json
