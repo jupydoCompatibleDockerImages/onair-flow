@@ -146,6 +146,12 @@ Passwords and the session cookie must travel over HTTPS. Two ways, set in `onair
   or `ONAIR_TLS=self-signed` to create a certificate in `tls/` (browsers warn the first time; the connection is
   encrypted all the same). The secure cookie is then switched on automatically.
 
+### Resources
+
+`onair.env`: `ONAIR_MAX_MEMORY` and `ONAIR_MAX_CPUS` cap every analysis container (e.g. `32g`, `8`), `ONAIR_MAX_PARALLEL`
+and `ONAIR_MAX_CONTAINERS` limit how many run together. Modules that need more memory get their own limit, e.g.
+`ONAIR_MODULE_MEMORY=carngs_sci/sci_step1=64g` (SCI aligns to a human+mouse STAR index, about 60 GB of RAM).
+
 ### Two-factor authentication
 
 Every account signs in with its password **and** a 6-digit code from an authenticator app (TOTP, RFC 6238:

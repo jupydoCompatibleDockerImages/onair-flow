@@ -42,7 +42,7 @@ start() {
     --user "$(id -u):$(id -g)" --group-add "$(stat -c %g $SOCK)" -e HOME=/tmp \
     -v $SOCK:$SOCK \
     -v "$DATA:$DATA" -e ONAIR_DATA="$DATA" -e ONAIR_MAX_PARALLEL="${ONAIR_MAX_PARALLEL:-2}" -e ONAIR_MAX_CONTAINERS="${ONAIR_MAX_CONTAINERS:-4}" \
-    -e ONAIR_MAX_MEMORY="${ONAIR_MAX_MEMORY:-}" -e ONAIR_MAX_CPUS="${ONAIR_MAX_CPUS:-}" -e ONAIR_COOKIE_SECURE="${ONAIR_COOKIE_SECURE:-false}" -e ONAIR_REQUIRE_2FA="${ONAIR_REQUIRE_2FA:-true}" \
+    -e ONAIR_MAX_MEMORY="${ONAIR_MAX_MEMORY:-}" -e ONAIR_MODULE_MEMORY="${ONAIR_MODULE_MEMORY:-}" -e ONAIR_MAX_CPUS="${ONAIR_MAX_CPUS:-}" -e ONAIR_COOKIE_SECURE="${ONAIR_COOKIE_SECURE:-false}" -e ONAIR_REQUIRE_2FA="${ONAIR_REQUIRE_2FA:-true}" \
     onair/flow-gui:0.1 >/dev/null
   for _ in $(seq 1 30); do
     curl -skf "$SCHEME://localhost:$PORT/login" >/dev/null 2>&1 && { echo "OnAir Flow running: $SCHEME://localhost:$PORT"; return; }

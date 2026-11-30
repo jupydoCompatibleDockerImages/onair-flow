@@ -19,6 +19,15 @@ from pathlib import Path
 from bala import Bala, BalaError, build_command, collect_outputs, planned_outputs
 
 
+def module_memory() -> dict[str, str]:
+    out = {}
+    for item in os.environ.get("ONAIR_MODULE_MEMORY", "").split(","):
+        if "=" in item:
+            k, v = item.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
 class Engine:
     def __init__(self, data_root: Path, registry, max_running=lambda: 4):
         self.root = data_root
@@ -212,10 +221,12 @@ class Engine:
                 b = self.registry(node["module"])
                 vals = self._resolve(job, node, b, outputs)
                 argv, _ = build_command(b, vals, node["container"])
-                # resource caps for every container (shared machines): ONAIR_MAX_MEMORY e.g. 16g, ONAIR_MAX_CPUS e.g. 6
+                # resource caps for every container (shared machines): ONAIR_MAX_MEMORY e.g. 16g, ONAIR_MAX_CPUS e.g. 6;
+                # modules that need more (e.g. a large STAR index) get their own: ONAIR_MODULE_MEMORY="module_id=64g,..."
                 caps = []
-                if os.environ.get("ONAIR_MAX_MEMORY"):
-                    caps += ["--memory", os.environ["ONAIR_MAX_MEMORY"], "--memory-swap", os.environ["ONAIR_MAX_MEMORY"]]
+                mem = module_memory().get(node["module"]) or os.environ.get("ONAIR_MAX_MEMORY")
+                if mem:
+                    caps += ["--memory", mem, "--memory-swap", mem]
                 if os.environ.get("ONAIR_MAX_CPUS"):
                     caps += ["--cpus", os.environ["ONAIR_MAX_CPUS"]]
                 argv = argv[:2] + caps + argv[2:]
