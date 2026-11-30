@@ -114,7 +114,39 @@ cannot start analyses until they do.
 - Uploaded data appear immediately in the **Data** tab and in every *Browse* dialog of the modules
   and workflows, and count toward the user's quota; users can delete their own files.
 
-Behind a public address, put the GUI behind an HTTPS reverse proxy and set `ONAIR_COOKIE_SECURE=true`.
+### Public access (HTTPS)
+
+Passwords and the session cookie must travel over HTTPS. Two ways, set in `onair.env` next to `./onair`:
+
+- **Behind a reverse proxy** (recommended: the proxy holds the certificate). The GUI listens only on this machine,
+  the proxy forwards to it:
+  ```bash
+  ONAIR_BIND=127.0.0.1
+  ONAIR_COOKIE_SECURE=true
+  ONAIR_TRUSTED_PROXIES=172.17.0.1   # docker bridge gateway: the proxy's address as the GUI container sees it
+  ```
+  nginx example (any port the firewall allows, e.g. 8443, with the host's existing certificate):
+  ```nginx
+  server {
+      listen 8443 ssl;
+      server_name your.host.name;
+      ssl_certificate     /etc/letsencrypt/live/your.host.name/fullchain.pem;
+      ssl_certificate_key /etc/letsencrypt/live/your.host.name/privkey.pem;
+      client_max_body_size 0;            # large uploads go in 64 MB chunks
+      location / {
+          proxy_pass http://127.0.0.1:3000;
+          proxy_set_header Host $host;
+          proxy_set_header X-Forwarded-For $remote_addr;
+          proxy_set_header X-Forwarded-Proto https;
+          proxy_read_timeout 600s;
+      }
+  }
+  ```
+- **HTTPS served by the GUI itself** (no proxy): `ONAIR_TLS_CERT=/path/cert.pem` and `ONAIR_TLS_KEY=/path/key.pem`
+  (the secure cookie is then switched on automatically).
+
+The rate limits on sign-in and sign-up count per client address: with a proxy, set `ONAIR_TRUSTED_PROXIES`, or
+all users would share one counter. Every page is sent with a Content-Security-Policy and the usual security headers.
 
 ## Using the GUI
 

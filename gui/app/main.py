@@ -23,7 +23,7 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
-from auth import (User, UserCreate, UserRead, UserUpdate, backend, current_admin, current_user, fastapi_users,
+from auth import (COOKIE_SECURE, User, UserCreate, UserRead, UserUpdate, backend, current_admin, current_user, fastapi_users,
                   save_service_settings, service_settings,
                   get_session, get_user_manager, init_db)
 import batch as batchmod
@@ -56,6 +56,23 @@ limiter = Limiter(key_func=get_remote_address)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
+# browser security headers on every response (a response may set a stricter CSP of its own, e.g. /api/fs/view)
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+       "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    resp = await call_next(request)
+    h = resp.headers
+    h.setdefault("Content-Security-Policy", CSP)
+    h.setdefault("X-Content-Type-Options", "nosniff")
+    h.setdefault("X-Frame-Options", "SAMEORIGIN")
+    h.setdefault("Referrer-Policy", "same-origin")
+    if COOKIE_SECURE:
+        h.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return resp
+
 
 # ── users, homes and path permissions ────────────────────────────────────────
 def home(user: User) -> Path:
@@ -85,13 +102,16 @@ def safe_path(path: str, user: User, write: bool = False) -> Path:
 
 
 def check_values(module_id: str, values: dict, user: User):
-    """Inputs must be readable by the user, outputs writable; parameters are free text."""
+    """Inputs must be readable by the user, outputs writable; parameters are free text.
+    Paths are replaced in place by their checked absolute form, so the engine mounts exactly what was checked."""
     b = get_module(module_id)
     for it in b.items:
         v = (values or {}).get(it.name, "")
         if it.kind == "parameter" or not v or v == "dummy" or it.name == "workdir":
             continue
-        safe_path(v, user, write=it.is_output)
+        if any(c in v for c in ":,\n"):          # would change the meaning of a docker -v mount
+            raise HTTPException(400, f"{it.name}: paths cannot contain ':' ',' or line breaks")
+        values[it.name] = str(safe_path(v, user, write=it.is_output))
 
 
 # ── auth endpoints ───────────────────────────────────────────────────────────

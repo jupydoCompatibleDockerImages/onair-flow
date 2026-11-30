@@ -6,24 +6,34 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 [[ -f "$REPO/onair.env" ]] && source "$REPO/onair.env"
 DATA=${ONAIR_DATA:-$HOME/onair-data}
 PORT=${ONAIR_PORT:-3000}
+# ONAIR_BIND=127.0.0.1 keeps the GUI reachable only from this machine (e.g. behind a reverse proxy with HTTPS)
+BIND=${ONAIR_BIND:-0.0.0.0}
+# HTTPS served by the GUI itself: certificate and key files (PEM)
+TLS=()
+if [[ -n "${ONAIR_TLS_CERT:-}" ]]; then
+  TLS=(-v "$ONAIR_TLS_CERT:/tls/cert.pem:ro" -v "${ONAIR_TLS_KEY:?set ONAIR_TLS_KEY too}:/tls/key.pem:ro"
+       -e ONAIR_TLS_CERT=/tls/cert.pem -e ONAIR_TLS_KEY=/tls/key.pem)
+  ONAIR_COOKIE_SECURE=true
+fi
+SCHEME=$([[ -n "${ONAIR_TLS_CERT:-}" ]] && echo https || echo http)
 NAME=onair-flow
 SOCK=/var/run/docker.sock
 
 start() {
-  if docker ps --format '{{.Names}}' | grep -qx $NAME; then echo "already running: http://localhost:$PORT"; return; fi
+  if docker ps --format '{{.Names}}' | grep -qx $NAME; then echo "already running: $SCHEME://localhost:$PORT"; return; fi
   docker rm -f $NAME >/dev/null 2>&1 || true
   mkdir -p "$DATA"
   # The data folder is mounted at the same path as on the host, so the containers that the GUI
   # starts through the host docker socket can mount the same paths (no docker-in-docker).
   docker run -d --name $NAME --restart unless-stopped \
-    -p "$PORT:3000" \
+    -p "$BIND:$PORT:3000" "${TLS[@]}" -e ONAIR_TRUSTED_PROXIES="${ONAIR_TRUSTED_PROXIES:-127.0.0.1}" \
     --user "$(id -u):$(id -g)" --group-add "$(stat -c %g $SOCK)" -e HOME=/tmp \
     -v $SOCK:$SOCK \
     -v "$DATA:$DATA" -e ONAIR_DATA="$DATA" -e ONAIR_MAX_PARALLEL="${ONAIR_MAX_PARALLEL:-2}" -e ONAIR_MAX_CONTAINERS="${ONAIR_MAX_CONTAINERS:-4}" \
     -e ONAIR_MAX_MEMORY="${ONAIR_MAX_MEMORY:-}" -e ONAIR_MAX_CPUS="${ONAIR_MAX_CPUS:-}" -e ONAIR_COOKIE_SECURE="${ONAIR_COOKIE_SECURE:-false}" \
     onair/flow-gui:0.1 >/dev/null
   for _ in $(seq 1 30); do
-    curl -sf "http://localhost:$PORT/login" >/dev/null 2>&1 && { echo "OnAir Flow running: http://localhost:$PORT"; return; }
+    curl -skf "$SCHEME://localhost:$PORT/login" >/dev/null 2>&1 && { echo "OnAir Flow running: $SCHEME://localhost:$PORT"; return; }
     sleep 1
   done
   echo "the GUI did not answer, see: ./onair logs" >&2; exit 1
