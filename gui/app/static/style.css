@@ -166,3 +166,5 @@ table.users input { width: 70px; padding: 3px 6px; } table.users select { width:
   .field { grid-template-columns: 1fr; } .field .help { grid-column: 1; }
   pre.log { height: 300px; }
 }
+.subgroups { padding-left: 12px; border-left: 1px solid var(--line); margin-left: 6px; }
+.subgroups summary.group-title { text-transform: none; letter-spacing: 0; font-size: 12px; }

@@ -114,10 +114,10 @@ function grouped(filter = "") {
 }
 // module groups are collapsed until clicked; the open ones are remembered in this browser
 const openGroups = list => { try { return new Set(JSON.parse(localStorage.getItem("onair-open-" + list) || "[]")); } catch { return new Set(); } };
-function groupHtml(list, g, count, inner, forceOpen) {
+function groupHtml(list, g, count, inner, forceOpen, label = g) {
   const open = forceOpen || openGroups(list).has(g);
   return `<details class="group" data-group="${esc(g)}" ${open ? "open" : ""}>
-    <summary class="group-title">${esc(g)} <span class="count">${count}</span></summary>${inner}</details>`;
+    <summary class="group-title">${esc(label)} <span class="count">${count}</span></summary>${inner}</details>`;
 }
 function rememberGroups(root, list) {
   $$("details.group", root).forEach(d => d.ontoggle = () => {
@@ -126,12 +126,26 @@ function rememberGroups(root, list) {
     try { localStorage.setItem("onair-open-" + list, JSON.stringify([...s])); } catch {}
   });
 }
+// groups that share a "parent" (e.g. CAR-NGS) are nested in one collapsible collection
+function nestedHtml(list, f, modHtml) {
+  const parents = {}, top = [];
+  for (const [g, ms] of Object.entries(grouped(f))) {
+    const p = ms[0].group_parent || "";
+    if (!p) { top.push([g, ms]); continue; }
+    if (!parents[p]) { parents[p] = []; top.push([p, null]); }
+    parents[p].push([g, ms]);
+  }
+  return top.map(([g, ms]) => ms
+    ? groupHtml(list, g, ms.length, modHtml(ms), !!f)
+    : groupHtml(list, g, parents[g].reduce((n, [, m]) => n + m.length, 0),
+        `<div class="subgroups">${parents[g].map(([sg, sms]) => groupHtml(list, g + " / " + sg, sms.length, modHtml(sms), !!f, sg)).join("")}</div>`, !!f)
+  ).join("");
+}
 function renderModuleList() {
   const f = $("#module-search").value.toLowerCase();
-  $("#module-list").innerHTML = Object.entries(grouped(f)).map(([g, ms]) => groupHtml("modules", g, ms.length,
-    ms.map(m => `<div class="mod" data-id="${esc(m.id)}"
+  $("#module-list").innerHTML = nestedHtml("modules", f, ms => ms.map(m => `<div class="mod" data-id="${esc(m.id)}"
       title="${m.image_present ? "image available" : imageNote(m)}">
-      <span class="dot ${m.image_present ? "" : "missing"}"></span>${esc(m.name)}</div>`).join(""), !!f)).join("");
+      <span class="dot ${m.image_present ? "" : "missing"}"></span>${esc(m.name)}</div>`).join(""));
   $$("#module-list .mod").forEach(d => d.onclick = () => showModule(d.dataset.id));
   rememberGroups($("#module-list"), "modules");
 }
@@ -197,9 +211,8 @@ function addNode(moduleId, x, y, values = {}, subpaths = {}, label = "") {
     { module: moduleId, values, subpaths, label: label || m.name }, nodeHtml(m, label));
 }
 function renderPalette() {
-  $("#palette").innerHTML = Object.entries(grouped()).map(([g, ms]) => { const ok = ms.filter(m => !m.error);
-    return groupHtml("palette", g, ok.length, ok.map(m => `<div class="mod" draggable="true" data-id="${esc(m.id)}">
-      <span class="dot ${m.image_present ? "" : "missing"}"></span>${esc(m.name)}</div>`).join(""), false); }).join("");
+  $("#palette").innerHTML = nestedHtml("palette", "", ms => ms.filter(m => !m.error).map(m => `<div class="mod" draggable="true" data-id="${esc(m.id)}">
+      <span class="dot ${m.image_present ? "" : "missing"}"></span>${esc(m.name)}</div>`).join(""));
   rememberGroups($("#palette"), "palette");
   $$("#palette .mod").forEach(d => {
     d.ondragstart = e => e.dataTransfer.setData("module", d.dataset.id);

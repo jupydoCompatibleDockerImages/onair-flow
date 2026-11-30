@@ -406,11 +406,17 @@ def _catalog_files() -> dict[str, Path]:
     return out
 
 
-def _group_titles() -> dict[str, str]:
-    titles = {"user": "Uploaded modules"}
+def _group_info() -> dict[str, dict]:
+    """group folder -> {"title", "parent"}; "parent" (optional) nests the group under a collection, e.g. CAR-NGS."""
+    info = {"user": {"title": "Uploaded modules", "parent": ""}}
     for f in [*CATALOG.glob("*/group.json"), *EXT_CATALOG.glob("*/group.json")]:
-        titles[f.parent.name] = json.loads(f.read_text()).get("title", f.parent.name)
-    return titles
+        g = json.loads(f.read_text())
+        info[f.parent.name] = {"title": g.get("title", f.parent.name), "parent": g.get("parent", "")}
+    return info
+
+
+def _group_titles() -> dict[str, str]:
+    return {k: v["title"] for k, v in _group_info().items()}
 
 
 def get_module(module_id: str):
@@ -436,17 +442,17 @@ def _image_present(image: str) -> bool:
 
 @app.get("/api/modules")
 def modules(_: User = Depends(current_user)):
-    titles = _group_titles()
+    groups = _group_info()
     out = []
     for mid, f in _catalog_files().items():
         group = mid.split("/")[0] if "/" in mid else "other"
+        g = groups.get(group, {"title": group, "parent": ""})
+        meta = {"id": mid, "group": group, "group_title": g["title"], "group_parent": g["parent"]}
         try:
             b = parse(f.read_text(), str(f))
-            out.append({"id": mid, "group": group, "group_title": titles.get(group, group),
-                        "image_present": _image_present(b.image), **b.to_json()})
+            out.append({**meta, "image_present": _image_present(b.image), **b.to_json()})
         except BalaError as e:
-            out.append({"id": mid, "group": group, "group_title": titles.get(group, group),
-                        "name": f.stem, "error": str(e), "items": []})
+            out.append({**meta, "name": f.stem, "error": str(e), "items": []})
     return out
 
 

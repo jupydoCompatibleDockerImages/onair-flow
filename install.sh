@@ -157,7 +157,7 @@ if (( CARNGS )); then
     mkdir -p "$C/$group"
     curl -sfL -o "$C/$group/$(basename "$path")" "https://raw.githubusercontent.com/$CARNGS_REPO/main/$path" \
       || die "could not download $path"
-    printf '{"title": "CAR-NGS · %s", "source": "https://github.com/%s/tree/main/%s"}\n' \
+    printf '{"title": "%s", "parent": "CAR-NGS", "source": "https://github.com/%s/tree/main/%s"}\n' \
       "${dir//_/ }" "$CARNGS_REPO" "$dir" > "$C/$group/group.json"
     n=$((n + 1))
   done < <(echo "$tree" | grep -o '"path": *"[^"]*\.bala"' | sed 's/.*"\([^"]*\)"$/\1/' | grep '/')
