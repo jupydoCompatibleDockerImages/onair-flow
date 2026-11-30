@@ -42,9 +42,9 @@ button:disabled { opacity: .5; cursor: default; }
 .group-title { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 6px 0 4px;
   padding: 6px 4px; border-radius: 6px; cursor: pointer; list-style: none; user-select: none; }
 .group-title::-webkit-details-marker { display: none; }
-.group-title::before { content: "▸"; display: inline-block; width: 14px; transition: transform .15s; }
-details.group[open] > .group-title::before { transform: rotate(90deg); }
-.group-title:hover { background: var(--line); color: var(--ink); }
+summary.group-title::before { content: "▸"; display: inline-block; width: 14px; transition: transform .15s; }
+details.group[open] > summary.group-title::before { transform: rotate(90deg); }
+summary.group-title:hover { background: var(--line); color: var(--ink); }
 .group-title .count { float: right; font-weight: 400; opacity: .8; }
 .mod { padding: 6px 8px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 6px; }
 .mod:hover { background: var(--bg); } .mod.active { background: var(--node-head); }
@@ -139,3 +139,30 @@ table.users input { width: 70px; padding: 3px 6px; } table.users select { width:
 .settings label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
 #imports .imp { font-size: 12px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
 .desc a, .help a { color: var(--accent); }
+
+/* folded sections of the module page */
+.fold { margin: 14px 0; border-top: 1px solid var(--line); padding-top: 8px; }
+.fold > summary { cursor: pointer; font-weight: 600; font-size: 13px; padding: 6px 0; list-style: none; user-select: none; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before { content: "▸"; display: inline-block; width: 16px; transition: transform .15s; }
+.fold[open] > summary::before { transform: rotate(90deg); }
+.fold > summary .count { color: var(--muted); font-weight: 400; }
+
+/* phones and narrow windows: panels stacked, header wraps */
+@media (max-width: 700px) {
+  body { height: auto; min-height: 100vh; }
+  header { height: auto; flex-wrap: wrap; gap: 4px 12px; padding: 6px 12px; }
+  nav { display: flex; overflow-x: auto; order: 3; width: 100%; }
+  nav button { padding: 10px 10px; }
+  .status { margin-left: 0; }
+  .usermenu { flex-wrap: wrap; }
+  main { overflow: visible; }
+  .tab.active { flex-direction: column; height: auto; }
+  .sidebar { width: auto; max-height: 45vh; border-right: 0; border-bottom: 1px solid var(--line); }
+  .inspector { width: auto; border-left: 0; border-top: 1px solid var(--line); }
+  .content, .content.wide { padding: 14px; }
+  .toolbar input, .toolbar select, .export select { width: 100%; }
+  #drawflow { min-height: 60vh; }
+  .field { grid-template-columns: 1fr; } .field .help { grid-column: 1; }
+  pre.log { height: 300px; }
+}

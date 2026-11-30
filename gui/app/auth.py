@@ -191,5 +191,18 @@ backend = AuthenticationBackend(
     get_strategy=lambda: JWTStrategy(secret=SECRET, lifetime_seconds=SESSION_HOURS * 3600),
 )
 fastapi_users = FastAPIUsers[User, uuid.UUID](get_user_manager, [backend])
-current_user = fastapi_users.current_user(active=True)
-current_admin = fastapi_users.current_user(active=True, superuser=True)
+_active_user = fastapi_users.current_user(active=True)
+
+
+async def current_user(user: User = Depends(_active_user)) -> User:
+    """Signed-in user; with 2FA required, a session opened before the second factor was set up is not accepted
+    (the user signs in again and sets it up)."""
+    if REQUIRE_2FA and not user.totp_enabled:
+        raise HTTPException(401, "2FA_SETUP_REQUIRED")
+    return user
+
+
+async def current_admin(user: User = Depends(current_user)) -> User:
+    if not user.is_superuser:
+        raise HTTPException(403, "administrators only")
+    return user
