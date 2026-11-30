@@ -44,9 +44,13 @@ ok()   { echo "${c_ok}  ✓${c_off} $*"; }
 warn() { echo "${c_warn}  !${c_off} $*"; }
 die()  { echo "${c_err}  ✗ $*${c_off}" >&2; exit 1; }
 have_image() { docker image inspect "$1" >/dev/null 2>&1; }
+# the published images carry the commit they were built from (tag sha-<commit>): use the one of this checkout,
+# so the code and the images always match ("latest" can lag behind while GitHub Actions is still building)
+COMMIT=$(git -C "$REPO" rev-parse --short=7 HEAD 2>/dev/null || true)
 # get_image <local tag> <published name> <build context> [dockerfile]: pull the published image, else build
 get_image() {
-  local tag=$1 remote=$REGISTRY/$2:latest ctx=$3 file=${4:-$3/Dockerfile}
+  local tag=$1 remote=$REGISTRY/$2:${COMMIT:+sha-$COMMIT} ctx=$3 file=${4:-$3/Dockerfile}
+  [[ -n "$COMMIT" ]] || remote=$REGISTRY/$2:latest
   if (( ! BUILD )) && docker pull -q "$remote" >/dev/null 2>&1; then
     docker tag "$remote" "$tag" && ok "$tag (pulled $remote)"
   else
