@@ -183,6 +183,14 @@ all users would share one counter. Every page is sent with a Content-Security-Po
   each step, cancel, links to the output folders.
 - **Users** (administrators) – approve or reject access requests, manage roles.
 
+### Pipelines in the catalog
+
+- **OnAir · multiome CNA** (this repository).
+- **Bulk RNA-seq · docker4seq v2** and **Single cell · rCASC2** (from [CAR_NGS_V2](https://github.com/ReproducibleBioinformatics/CAR_NGS_V2), with `[output]` sections for the workflow editor).
+- **CAR-NGS** pipelines (16S, ATAC-seq, bulk RNA-seq, Detect-seq, HTGTS, SCI, single-cell RNA-seq, WGS): installed by
+  `install.sh` straight from [CAR-NGS_Backend](https://github.com/Fairflow-BioinformaticsFramework/CAR-NGS_Backend),
+  so they follow the official version (`--no-carngs` to skip). They live in `<data>/.onair/catalog`.
+
 ### Example workflows
 
 | Example | What it runs | Time on a laptop |

@@ -2,7 +2,7 @@
 # OnAir Flow installer: builds the GUI, prepares the module images, installs the example data
 # and starts the GUI on http://localhost:<port>.
 #
-#   ./install.sh [--data DIR] [--port N] [--no-examples] [--with-arc] [--pull-bulk]
+#   ./install.sh [--data DIR] [--port N] [--no-examples] [--with-arc] [--pull-bulk] [--no-carngs]
 #                [--rcasc2-cellranger /path/cellranger-10.1.0.tar] [--build] [--no-start]
 #
 # Images published by the GitHub Action (ghcr.io/<owner>/onair-*) are pulled when available,
@@ -12,11 +12,13 @@ set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 DATA=${ONAIR_DATA:-$HOME/onair-data}
 PORT=3000
-EXAMPLES=1; WITH_ARC=0; PULL_BULK=0; START=1; CR_TAR=""; BUILD=0
+EXAMPLES=1; WITH_ARC=0; PULL_BULK=0; START=1; CR_TAR=""; BUILD=0; CARNGS=1
 REGISTRY=${ONAIR_REGISTRY:-ghcr.io/jupydocompatibledockerimages}
 TOOLEVAL_PARTS_URL=https://media.githubusercontent.com/media/onAir-CNA/toolEval/main/docker_image_parts
 CAR_NGS_V2_ZIP=https://github.com/ReproducibleBioinformatics/CAR_NGS_V2/archive/refs/heads/main.zip
 CAR_NGS_V2_LFS=https://media.githubusercontent.com/media/ReproducibleBioinformatics/CAR_NGS_V2/main
+# CAR-NGS pipelines (Fairflow): their .bala files are installed from the official repository, not copied here
+CARNGS_REPO=${ONAIR_CARNGS_REPO:-Fairflow-BioinformaticsFramework/CAR-NGS_Backend}
 ONAIR_EXAMPLE_URL=${ONAIR_EXAMPLE_URL:-}   # optional remote tarball of examples/onair_dv90
 
 while (( $# )); do
@@ -29,6 +31,7 @@ while (( $# )); do
     --rcasc2-cellranger) CR_TAR=$2; shift ;;
     --no-start) START=0 ;;
     --build) BUILD=1 ;;
+    --no-carngs) CARNGS=0 ;;
     -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
@@ -136,6 +139,25 @@ if [[ -n "$CR_TAR" ]]; then
   warn "rcasc2/demultiplexing needs bcl2fastq (Illumina licence): build it from CAR_NGS_V2/rCASC2/demultiplexing/docker"
 else
   warn "rCASC2 images not built (they need the 10x cellranger tarball: --rcasc2-cellranger /path/cellranger-10.1.0.tar)"
+fi
+
+# ── 3b. CAR-NGS pipelines from their repository ─────────────────────────────
+if (( CARNGS )); then
+  info "Installing the CAR-NGS pipelines from github.com/$CARNGS_REPO"
+  C=$DATA/.onair/catalog
+  tree=$(curl -sfL "https://api.github.com/repos/$CARNGS_REPO/git/trees/main?recursive=1") \
+    || die "could not read github.com/$CARNGS_REPO"
+  n=0
+  while IFS= read -r path; do
+    dir=${path%%/*}; group=carngs_$(echo "$dir" | tr 'A-Z-' 'a-z_')
+    mkdir -p "$C/$group"
+    curl -sfL -o "$C/$group/$(basename "$path")" "https://raw.githubusercontent.com/$CARNGS_REPO/main/$path" \
+      || die "could not download $path"
+    printf '{"title": "CAR-NGS · %s", "source": "https://github.com/%s/tree/main/%s"}\n' \
+      "${dir//_/ }" "$CARNGS_REPO" "$dir" > "$C/$group/group.json"
+    n=$((n + 1))
+  done < <(echo "$tree" | grep -o '"path": *"[^"]*\.bala"' | sed 's/.*"\([^"]*\)"$/\1/' | grep '/')
+  ok "$n CAR-NGS modules (their images are pulled at the first run)"
 fi
 
 # ── 4. example data ──────────────────────────────────────────────────────────

@@ -394,9 +394,13 @@ def info(user: User = Depends(current_user)):
 
 
 # ── module catalog ───────────────────────────────────────────────────────────
+# pipelines installed from their own repositories by install.sh (e.g. CAR-NGS), kept outside this repo
+EXT_CATALOG = DATA_ROOT / ".onair" / "catalog"
+
+
 def _catalog_files() -> dict[str, Path]:
     out = {}
-    for base, prefix in ((CATALOG, ""), (USER_MODULES, "user/")):
+    for base, prefix in ((CATALOG, ""), (EXT_CATALOG, ""), (USER_MODULES, "user/")):
         for f in sorted(base.rglob("*.bala")):
             out[prefix + str(f.relative_to(base).with_suffix(""))] = f
     return out
@@ -404,7 +408,7 @@ def _catalog_files() -> dict[str, Path]:
 
 def _group_titles() -> dict[str, str]:
     titles = {"user": "Uploaded modules"}
-    for f in CATALOG.glob("*/group.json"):
+    for f in [*CATALOG.glob("*/group.json"), *EXT_CATALOG.glob("*/group.json")]:
         titles[f.parent.name] = json.loads(f.read_text()).get("title", f.parent.name)
     return titles
 
