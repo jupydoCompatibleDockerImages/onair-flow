@@ -12,7 +12,6 @@ import re
 import secrets
 import time
 import uuid
-from collections import defaultdict, deque
 from pathlib import Path
 
 from fastapi import Depends, HTTPException, Request
@@ -184,27 +183,3 @@ backend = AuthenticationBackend(
 fastapi_users = FastAPIUsers[User, uuid.UUID](get_user_manager, [backend])
 current_user = fastapi_users.current_user(active=True)
 current_admin = fastapi_users.current_user(active=True, superuser=True)
-
-
-class LoginLimiter:
-    """At most `limit` failed logins per (ip, account) in `window` seconds."""
-
-    def __init__(self, limit: int = 8, window: int = 900):
-        self.limit, self.window = limit, window
-        self.fails: dict[tuple, deque] = defaultdict(deque)
-
-    def _key(self, request: Request, account: str):
-        return (request.client.host if request.client else "?", account.lower())
-
-    def check(self, request: Request, account: str):
-        q = self.fails[self._key(request, account)]
-        while q and q[0] < time.time() - self.window:
-            q.popleft()
-        if len(q) >= self.limit:
-            raise HTTPException(429, "too many failed attempts, try again in 15 minutes")
-
-    def failed(self, request: Request, account: str):
-        self.fails[self._key(request, account)].append(time.time())
-
-
-limiter = LoginLimiter()

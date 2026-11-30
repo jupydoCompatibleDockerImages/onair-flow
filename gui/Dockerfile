@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
  && apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --no-cache-dir fastapi==0.165.0 "uvicorn[standard]==0.32.1" python-multipart==0.0.34 \
-    "fastapi-users[sqlalchemy]==15.0.5" aiosqlite==0.22.1 \
+    "fastapi-users[sqlalchemy]==15.0.5" aiosqlite==0.22.1 slowapi==0.1.9 \
     https://github.com/Fairflow-BioinformaticsFramework/Baryonlang/archive/refs/heads/main.zip
 
 COPY gui/app/ /opt/onair/gui/

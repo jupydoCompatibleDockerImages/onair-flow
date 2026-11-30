@@ -191,7 +191,7 @@ than 30 normal cells AtaCNV falls back to its automatic reference.
 3. **Bootstrap** – each tool is re-run on `n_boot` subsamples of the fragments (`boot_fraction`
    kept). Stability = agreement (Cohen's kappa) between each replicate and the full data: it tells
    which tool is the most reproducible on *this* sample (reproducibility, not accuracy).
-4. **Consensus** – per cell and bin, vote of the tools weighted by stability; autosomes only.
+4. **Consensus** – per cell and bin, vote of the tools weighted by stability; tools with stability below 0.5 (`ONAIR_MIN_KAPPA`) do not vote, the most stable tool always does; autosomes only.
 
 ### Report (`report.html`, one page)
 

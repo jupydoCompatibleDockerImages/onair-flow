@@ -10,6 +10,7 @@ Usage: consensus.py <run_dir> <out_dir> <bins.csv> <tools comma-separated> <min_
 """
 import base64
 import io
+import os
 import sys
 from pathlib import Path
 
@@ -27,6 +28,8 @@ NORMAL = sys.argv[7] if len(sys.argv) > 7 else "none"
 # minimum depth validated in the toolEval coverage analysis (AtaCNV on DV90, 25-67% subsampling):
 # ~33% of DV90 depth = ~12,000 median fragments per cell
 MIN_FRAGS_ATACNV = 12000
+# tools less stable than this under bootstrap do not vote in the consensus (the most stable tool always votes)
+MIN_KAPPA = float(os.environ.get("ONAIR_MIN_KAPPA", "0.5"))
 out.mkdir(parents=True, exist_ok=True)
 
 bins = pd.read_csv(bins_csv)
@@ -125,6 +128,9 @@ if not rob.empty:
     summ["rank"] = range(1, len(summ) + 1)
     summ.to_csv(out / "robustness_summary.tsv", sep="\t")
     weights = summ["cell_bin_kappa_mean"].clip(lower=0.05).reindex(list(full)).fillna(0.05)
+    weights[weights < MIN_KAPPA] = 0
+    if weights.sum() == 0:
+        weights[summ.index[0]] = 1.0
 else:
     summ = pd.DataFrame()
     weights = pd.Series(1.0, index=list(full))
@@ -268,7 +274,7 @@ h1{{font-size:22px}} h2{{font-size:16px;margin-top:28px}} .t{{border-collapse:co
 <h2>Data checks</h2><table class="t">{checks_html}</table>
 <h2>Tools</h2>{table(tools_tab)}
 <p class="m">Stability: agreement (Cohen's kappa) between each bootstrap replicate and the full data. It measures reproducibility, not accuracy.
-The consensus is a vote of the tools weighted by stability.</p>
+The consensus is a vote of the tools weighted by stability; tools with stability below {MIN_KAPPA} do not vote.</p>
 <h2>Altered chromosome arms (consensus)</h2>
 <p class="m">Bootstrap support: share of the subsampled replicates (all tools, weighted by stability) that give the same call.</p>
 {table(altered) if not altered.empty else "<p>No arm altered in at least " + f"{MIN_FRAC:.0%}" + " of the cells.</p>"}

@@ -18,9 +18,14 @@ from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
+from fastapi_users.exceptions import InvalidPasswordException, UserAlreadyExists
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
+
 from auth import (User, UserCreate, UserRead, UserUpdate, backend, current_admin, current_user, fastapi_users,
                   save_service_settings, service_settings,
-                  get_session, get_user_manager, init_db, limiter)
+                  get_session, get_user_manager, init_db)
 import batch as batchmod
 from transfers import PART, Imports, Uploads
 import baryon_addon
@@ -46,6 +51,10 @@ async def lifespan(_):
 
 app = FastAPI(title="OnAir Flow", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+# brute-force protection on the public endpoints (slowapi, per client address)
+limiter = Limiter(key_func=get_remote_address)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 
 # ── users, homes and path permissions ────────────────────────────────────────
@@ -87,12 +96,11 @@ def check_values(module_id: str, values: dict, user: User):
 
 # ── auth endpoints ───────────────────────────────────────────────────────────
 @app.post("/api/auth/login")
+@limiter.limit("10/15minutes")
 async def login(request: Request, credentials: OAuth2PasswordRequestForm = Depends(),
                 manager=Depends(get_user_manager), strategy=Depends(backend.get_strategy)):
-    limiter.check(request, credentials.username)
     user = await manager.authenticate(credentials)
     if user is None:
-        limiter.failed(request, credentials.username)
         raise HTTPException(400, "Wrong email or password")
     if not user.is_active:
         raise HTTPException(403, "Your account is waiting for approval by an administrator")
@@ -104,7 +112,16 @@ async def logout(user: User = Depends(current_user)):
     return await backend.transport.get_logout_response()
 
 
-app.include_router(fastapi_users.get_register_router(UserRead, UserCreate), prefix="/api/auth", tags=["auth"])
+@app.post("/api/auth/register", response_model=UserRead, status_code=201)
+@limiter.limit("5/hour")
+async def register(request: Request, user_create: UserCreate, manager=Depends(get_user_manager)):
+    """Same as the FastAPI-Users register route, with a rate limit."""
+    try:
+        return await manager.create(user_create, safe=True, request=request)
+    except UserAlreadyExists:
+        raise HTTPException(400, "REGISTER_USER_ALREADY_EXISTS")
+    except InvalidPasswordException as e:
+        raise HTTPException(400, {"code": "REGISTER_INVALID_PASSWORD", "reason": e.reason})
 
 
 @app.get("/api/me", response_model=UserRead)
