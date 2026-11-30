@@ -38,8 +38,14 @@ button:disabled { opacity: .5; cursor: default; }
 .content .toolbar { border: 0; padding: 0 0 12px; background: none; }
 
 /* module list */
-.group { margin-bottom: 12px; }
-.group-title { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 10px 0 4px; }
+.group { margin-bottom: 4px; }
+.group-title { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 6px 0 4px;
+  padding: 6px 4px; border-radius: 6px; cursor: pointer; list-style: none; user-select: none; }
+.group-title::-webkit-details-marker { display: none; }
+.group-title::before { content: "▸"; display: inline-block; width: 14px; transition: transform .15s; }
+details.group[open] > .group-title::before { transform: rotate(90deg); }
+.group-title:hover { background: var(--line); color: var(--ink); }
+.group-title .count { float: right; font-weight: 400; opacity: .8; }
 .mod { padding: 6px 8px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 6px; }
 .mod:hover { background: var(--bg); } .mod.active { background: var(--node-head); }
 .mod .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
