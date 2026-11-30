@@ -145,23 +145,56 @@ else
   warn "rCASC2 images not built (they need the 10x cellranger tarball: --rcasc2-cellranger /path/cellranger-10.1.0.tar)"
 fi
 
-# ── 3b. CAR-NGS pipelines from their repository ─────────────────────────────
+# ── 3b. CAR-NGS pipelines and their test data, from their repository ───────
 if (( CARNGS )); then
   info "Installing the CAR-NGS pipelines from github.com/$CARNGS_REPO"
-  C=$DATA/.onair/catalog
-  tree=$(curl -sfL "https://api.github.com/repos/$CARNGS_REPO/git/trees/main?recursive=1") \
-    || die "could not read github.com/$CARNGS_REPO"
+  command -v git >/dev/null || die "git not found"
+  C=$DATA/.onair/catalog; X=$DATA/examples/carngs
+  src=$(mktemp -d)
+  # sparse clone: only the .bala files and, unless --no-examples, the test data folders (git: no API rate limit)
+  git clone -q --depth 1 --filter=blob:none --sparse "https://github.com/$CARNGS_REPO.git" "$src/r" \
+    || die "could not clone github.com/$CARNGS_REPO"
+  if (( EXAMPLES )); then
+    git -C "$src/r" sparse-checkout set --no-cone '/*/*.bala' '/*/Data/' '/*/Genome/' '/*/genome/' '/SCI/test_dataset/'
+  else
+    git -C "$src/r" sparse-checkout set --no-cone '/*/*.bala'
+  fi
   n=0
-  while IFS= read -r path; do
-    dir=${path%%/*}; group=carngs_$(echo "$dir" | tr 'A-Z-' 'a-z_')
-    mkdir -p "$C/$group"
-    curl -sfL -o "$C/$group/$(basename "$path")" "https://raw.githubusercontent.com/$CARNGS_REPO/main/$path" \
-      || die "could not download $path"
+  for f in "$src"/r/*/*.bala; do
+    dir=$(basename "$(dirname "$f")"); group=carngs_$(echo "$dir" | tr 'A-Z-' 'a-z_')
+    mkdir -p "$C/$group" && cp "$f" "$C/$group/"
     printf '{"title": "%s", "parent": "CAR-NGS", "source": "https://github.com/%s/tree/main/%s"}\n' \
       "${dir//_/ }" "$CARNGS_REPO" "$dir" > "$C/$group/group.json"
     n=$((n + 1))
-  done < <(echo "$tree" | grep -o '"path": *"[^"]*\.bala"' | sed 's/.*"\([^"]*\)"$/\1/' | grep '/')
+  done
   ok "$n CAR-NGS modules (their images are pulled at the first run)"
+  if (( EXAMPLES )); then
+    for d in "$src"/r/*/; do
+      dir=$(basename "$d")
+      for sub in Data Genome genome test_dataset; do
+        [[ -d "$d$sub" && ! -e "$X/$dir/$sub" ]] || continue
+        mkdir -p "$X/$dir" && cp -r "$d$sub" "$X/$dir/"
+        # genomes are split in parts in the repository: rebuild the FASTA once here
+        if [[ -f "$X/$dir/$sub/extractAndRecombine.sh" ]]; then
+          (cd "$X/$dir/$sub" && bash extractAndRecombine.sh >/dev/null 2>&1 && rm -f extractAndRecombine.sh) \
+            || warn "could not rebuild the genome of $dir"
+        fi
+      done
+    done
+    # WGS has no test data in its repository: a small public E. coli run (SRA) with the official config
+    if [[ -d "$X/WholeGenomeSequencing" || -f "$C/carngs_wholegenomesequencing/wgs_pipeline.bala" ]] && [[ ! -d "$X/WholeGenomeSequencing/config" ]]; then
+      mkdir -p "$X/WholeGenomeSequencing/project" "$X/WholeGenomeSequencing/config"
+      echo SRR2584863 > "$X/WholeGenomeSequencing/project/accession.txt"
+      { echo '# Test: E. coli REL606 (Lenski experiment), one public Illumina run (SRR2584863), no BQSR.'
+        echo 'PROJECT_DIR=/data'; echo 'INPUT_MODE=SRA'
+        echo 'REFERENCE_URL=https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/017/985/GCA_000017985.1_ASM1798v1/GCA_000017985.1_ASM1798v1_genomic.fna.gz'
+        echo 'RUN_BQSR=false'; echo 'THREADS=8'; echo 'JAVA_MEM=16g'
+        curl -sfL "https://raw.githubusercontent.com/$CARNGS_REPO/main/WholeGenomeSequencing/generalized_wgs_pipeline_with_docker_READY/config.sh"
+      } > "$X/WholeGenomeSequencing/config/config.sh"
+    fi
+    ok "CAR-NGS test data in $X"
+  fi
+  rm -rf "$src"
 fi
 
 # ── 4. example data ──────────────────────────────────────────────────────────
@@ -180,6 +213,11 @@ if (( EXAMPLES )); then
   if [[ ! -d "$E/onair_dv90/atac" ]]; then
     if [[ -d "$REPO/examples/onair_dv90/atac" ]]; then
       cp -r "$REPO/examples/onair_dv90" "$E/"
+      # the fragment file is split in parts under the GitHub 100 MB limit
+      if ls "$E"/onair_dv90/atac/atac_fragments.tsv.gz.part* >/dev/null 2>&1; then
+        cat "$E"/onair_dv90/atac/atac_fragments.tsv.gz.part* > "$E/onair_dv90/atac/atac_fragments.tsv.gz"
+        rm -f "$E"/onair_dv90/atac/atac_fragments.tsv.gz.part*
+      fi
     elif [[ -n "$ONAIR_EXAMPLE_URL" ]]; then
       curl -sfL "$ONAIR_EXAMPLE_URL" | tar -xz -C "$E"
     fi
