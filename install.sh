@@ -142,7 +142,7 @@ if [[ -n "$CR_TAR" ]]; then
   done
   warn "rcasc2/demultiplexing needs bcl2fastq (Illumina licence): build it from CAR_NGS_V2/rCASC2/demultiplexing/docker"
 else
-  warn "rCASC2 images not built (they need the 10x cellranger tarball: --rcasc2-cellranger /path/cellranger-10.1.0.tar)"
+  ok "rCASC v2 images (built by CAR_NGS_V2 on GitHub) are pulled automatically at their first run"
 fi
 
 # ── 3b. CAR-NGS pipelines and their test data, from their repository ───────
