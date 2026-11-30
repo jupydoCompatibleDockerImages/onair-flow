@@ -151,14 +151,16 @@ if (( CARNGS )); then
   command -v git >/dev/null || die "git not found"
   C=$DATA/.onair/catalog; X=$DATA/examples/carngs
   src=$(mktemp -d)
-  # sparse clone: only the .bala files and, unless --no-examples, the test data folders (git: no API rate limit)
-  git clone -q --depth 1 --filter=blob:none --sparse "https://github.com/$CARNGS_REPO.git" "$src/r" \
-    || die "could not clone github.com/$CARNGS_REPO"
-  if (( EXAMPLES )); then
-    git -C "$src/r" sparse-checkout set --no-cone '/*/*.bala' '/*/Data/' '/*/Genome/' '/*/genome/' '/SCI/test_dataset/'
-  else
-    git -C "$src/r" sparse-checkout set --no-cone '/*/*.bala'
-  fi
+  # sparse checkout: only the .bala files and, unless --no-examples, the test data folders
+  # (git, not the GitHub API: no rate limit; written for old git versions too, e.g. 2.25)
+  git init -q "$src/r" && git -C "$src/r" remote add origin "https://github.com/$CARNGS_REPO.git"
+  git -C "$src/r" config core.sparseCheckout true
+  { echo '/*/*.bala'
+    (( EXAMPLES )) && printf '%s\n' '/*/Data/' '/*/Genome/' '/*/genome/' '/SCI/test_dataset/'
+  } > "$src/r/.git/info/sparse-checkout"
+  git -C "$src/r" fetch -q --depth 1 --filter=blob:none origin main 2>/dev/null \
+    || git -C "$src/r" fetch -q --depth 1 origin main || die "could not download github.com/$CARNGS_REPO"
+  git -C "$src/r" checkout -q FETCH_HEAD || die "could not check out github.com/$CARNGS_REPO"
   n=0
   for f in "$src"/r/*/*.bala; do
     dir=$(basename "$(dirname "$f")"); group=carngs_$(echo "$dir" | tr 'A-Z-' 'a-z_')
@@ -176,7 +178,7 @@ if (( CARNGS )); then
         mkdir -p "$X/$dir" && cp -r "$d$sub" "$X/$dir/"
         # genomes are split in parts in the repository: rebuild the FASTA once here
         if [[ -f "$X/$dir/$sub/extractAndRecombine.sh" ]]; then
-          (cd "$X/$dir/$sub" && bash extractAndRecombine.sh >/dev/null 2>&1 && rm -f extractAndRecombine.sh) \
+          (cd "$X/$dir/$sub" && bash extractAndRecombine.sh >/dev/null 2>&1 && rm -f extractAndRecombine.sh part_* *.part* split_*.gz) \
             || warn "could not rebuild the genome of $dir"
         fi
       done
@@ -228,10 +230,12 @@ fi
 [[ -n "$CAR" ]] && rm -rf "$(dirname "$CAR")"
 
 # ── 5. control script + start ────────────────────────────────────────────────
+KEEP=$( [[ -f "$REPO/onair.env" ]] && grep -v -E '^ONAIR_(DATA|PORT)=' "$REPO/onair.env" | sort -u || true)
 cat > "$REPO/onair.env" <<EOF
 ONAIR_DATA=$DATA
 ONAIR_PORT=$PORT
 EOF
+[[ -n "$KEEP" ]] && echo "$KEEP" >> "$REPO/onair.env"
 chmod +x "$REPO/onair"
 ok "settings saved in onair.env"
 if (( START )); then
