@@ -6,7 +6,7 @@ name=cellranger_count
 command=docker run --rm
 script= bash /home/start.sh
 #image= ghcr.io/reproduciblebioinformatics/rCASC2-cellrangerindex-v2:latest
-image= rcasc2/cellranger_count:local
+image= ghcr.io/reproduciblebioinformatics/rcasc2-cellranger_count-v2:latest
 usage= <outDir> <transcriptome> <fastqs> <chemistry> <expect_cells> <force_cells> <nosecondary> <r1length> <r2length> <lanes> <save_bam> <max_memory> <threads> <quiet>
 
 [directory]

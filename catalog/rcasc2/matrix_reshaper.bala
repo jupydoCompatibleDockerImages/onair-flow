@@ -6,7 +6,7 @@ name=matrix_reshaper
 command=docker run --rm
 script= bash /home/start.sh
 #image= ghcr.io/reproduciblebioinformatics/rCASC2-matrix_reshaper-v2:latest
-image= rcasc2/matrix_reshaper:local
+image= ghcr.io/reproduciblebioinformatics/rcasc2-matrix_reshaper-v2:latest
 usage= <outDir> <input_file> <output_file> <separator> <max_memory> <threads> <quiet>
 
 [directory]

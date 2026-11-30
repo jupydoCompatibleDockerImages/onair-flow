@@ -274,6 +274,15 @@ and set the work area, the data server and the reference; `site.env` is not vers
 
 ---
 
+## Third-party licences
+
+Some modules run software that its makers distribute under their own licences. **By installing or running these
+modules you confirm that you have read and accepted them**:
+
+- **cellranger-arc** (`arc_count`, from `repbioinfo/cellranger_atac`) and **Cell Ranger** (rCASC2 images) –
+  [10x Genomics End User Software License Agreement](https://www.10xgenomics.com/legal/end-user-software-license-agreement)
+- **bcl2fastq2** (rCASC2 `demultiplexing`) – [Illumina software licence terms](https://www.illumina.com/company/legal.html)
+
 ## Continuous integration
 
 `.github/workflows/docker.yml` builds the images on every push and publishes them on GitHub Container

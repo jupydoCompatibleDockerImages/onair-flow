@@ -134,7 +134,7 @@ if [[ -n "$CR_TAR" ]]; then
   for m in cellranger_index cellranger_count matrix_reshaper; do
     d=$CAR/rCASC2/$m/docker
     cp "$CR_TAR" "$d/cellranger-10.1.0.tar"
-    docker build -q -t rcasc2/$m:local "$d" >/dev/null && ok "rcasc2/$m:local"
+    docker build -q -t ghcr.io/reproduciblebioinformatics/rcasc2-$m-v2:latest "$d" >/dev/null && ok "rcasc2-$m-v2 (built locally)"
   done
   warn "rcasc2/demultiplexing needs bcl2fastq (Illumina licence): build it from CAR_NGS_V2/rCASC2/demultiplexing/docker"
 else
