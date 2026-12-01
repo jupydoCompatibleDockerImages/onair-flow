@@ -154,3 +154,15 @@ def test_singularity_translation():
         singularity_to_docker(["singularity", "exec"], "/images/tool.sif")
 
 
+
+
+def test_value_names_are_case_insensitive(tmp_path):
+    """Values given as 'projectDir' must reach the item 'projectdir' (and its path check)."""
+    import engine as eng
+    src = tmp_path / "in"; src.mkdir()
+    b = parse("[run]\ncommand=docker run\nimage=x\nscript=s\n[directory]\nname=workDir\nflag=io\nmount=/w\n"
+              "[directory]\nname=projectDir\nflag=io\nmount=/data\n", "t.bala")
+    e = eng.Engine.__new__(eng.Engine)
+    job = {"run_dir": str(tmp_path / "run"), "edges": []}
+    vals = e._resolve(job, {"id": "n1", "values": {"projectDir": str(src)}}, b, {})
+    assert vals["projectdir"] == str(src)

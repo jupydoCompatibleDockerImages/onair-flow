@@ -106,6 +106,11 @@ def check_values(module_id: str, values: dict, user: User):
     """Inputs must be readable by the user, outputs writable; parameters are free text.
     Paths are replaced in place by their checked absolute form, so the engine mounts exactly what was checked."""
     b = get_module(module_id)
+    # item names are case-insensitive (the parser lowercases them): normalise the keys first, so that no value can
+    # skip the path check by being spelled differently
+    for k in list(values or {}):
+        if k != k.lower():
+            values[k.lower()] = values.pop(k)
     for it in b.items:
         v = (values or {}).get(it.name, "")
         if it.kind == "parameter" or not v or v == "dummy" or it.name == "workdir":

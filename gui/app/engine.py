@@ -183,7 +183,7 @@ class Engine:
     def _resolve(self, job, node, b: Bala, outputs: dict) -> dict:
         """Fill paths: explicit values, upstream outputs (edges), defaults under the run dir."""
         node_dir = Path(job["run_dir"]) / f"{node['id']}_{b.name}"
-        vals = dict(node.get("values") or {})
+        vals = {k.lower(): v for k, v in (node.get("values") or {}).items()}
         for e in job["edges"]:
             if e["to"] != node["id"]:
                 continue
