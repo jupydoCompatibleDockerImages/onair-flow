@@ -199,10 +199,17 @@ all users would share one counter. Every page is sent with a Content-Security-Po
 
 ### Example workflows
 
+Example data are attached to the `examples-v1` release and downloaded by `install.sh` into `<data>/examples`:
+`onair_cell_lines` (two cancer cell lines, 250 cells each, anonymised) and `onair_fastq_mini` (public 10x
+multiome PBMC reads, CC BY 4.0, reduced to 2 × 100 cells; one-sample and batch folders). With `--with-arc` the
+installer also downloads the 10x GRCh38 cellranger-arc reference (about 15 GB).
+
 | Example | What it runs | Time on a laptop |
 |---|---|---|
 | *OnAir · cell line example* | one anonymised cancer cell line (250 cells): the three CNA tools with 5 bootstrap replicates and the consensus report, then CNA from the RNA of the same cells compared with the ATAC calls | ~30–60 min |
 | *OnAir · cell line batch example* | the same for every sample folder (Batch tab, two cell lines) | ~1–2 h |
+| *OnAir · FASTQ example* | mini multiome sample (public 10x PBMC, 100 cells): cellranger-arc, CNA from ATAC and from RNA (needs `--with-arc`) | ~30–45 min |
+| *OnAir · FASTQ batch example* | the same for a folder with two FASTQ samples (Batch tab) | ~1–1.5 h |
 | *Bulk RNA-seq · CAR_NGS_V2 example* | full bulk pipeline on the Drosophila test set (QC → DESeq2 → filter) | ~30 min |
 | *Single cell · rCASC2 example* | cellranger index + count on PBMC chr21 (needs the rCASC2 images) | ~20 min |
 | *OnAir · full multiome pipeline* | template: decrypt → cellranger-arc → scATOMIC → CNA consensus | hours per sample |

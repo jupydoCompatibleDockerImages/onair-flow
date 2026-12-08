@@ -1,0 +1,74 @@
+{
+ "name": "OnAir \u00b7 FASTQ example (cellranger-arc \u2192 CNA from ATAC and RNA)",
+ "description": "Mini multiome sample (public 10x PBMC, 100 cells, patient-like depth): cellranger-arc, CNA consensus on the ATAC fragments, CNA from the RNA and the comparison. Normal blood cells: the CNA profile should be flat. Needs cellranger-arc and its GRCh38 reference (install.sh --with-arc).",
+ "nodes": [
+  {
+   "id": "n1",
+   "module": "onair_multiome/arc_count",
+   "label": "cellranger-arc",
+   "x": 40,
+   "y": 60,
+   "values": {
+    "fastqdir": "$DATA/examples/onair_fastq_mini/single",
+    "referencedir": "$DATA/references/refdata-cellranger-arc-GRCh38-2020-A-2.0.0",
+    "sample_id": "sample_1",
+    "atac_prefix": "sample_1_atac",
+    "rna_prefix": "sample_1_gex",
+    "threads": "8",
+    "memory_gb": "32"
+   }
+  },
+  {
+   "id": "n2",
+   "module": "onair_multiome/cna_consensus",
+   "label": "CNA consensus (ATAC)",
+   "x": 380,
+   "y": 20,
+   "values": {
+    "fragments": "atac_fragments.tsv.gz",
+    "barcodes": "barcodes.tsv.gz",
+    "tools": "atacnv,epianeufinder,congas",
+    "n_boot": "5",
+    "boot_fraction": "0.8",
+    "threads": "8",
+    "gain_thr": "1.05",
+    "loss_thr": "0.95",
+    "min_cell_frac": "0.3"
+   }
+  },
+  {
+   "id": "n3",
+   "module": "onair_multiome/rna_cnv",
+   "label": "CNA from RNA + comparison",
+   "x": 720,
+   "y": 100,
+   "values": {
+    "matrix": "filtered_feature_bc_matrix",
+    "window_size": "250",
+    "threads": "4",
+    "z_thr": "3",
+    "min_cell_frac": "0.3"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "n1",
+   "from_port": "outdir",
+   "to": "n2",
+   "to_port": "inputdir"
+  },
+  {
+   "from": "n1",
+   "from_port": "outdir",
+   "to": "n3",
+   "to_port": "inputdir"
+  },
+  {
+   "from": "n2",
+   "from_port": "outdir",
+   "to": "n3",
+   "to_port": "cna_dir"
+  }
+ ]
+}

@@ -19,6 +19,7 @@ CAR_NGS_V2_ZIP=https://github.com/ReproducibleBioinformatics/CAR_NGS_V2/archive/
 CAR_NGS_V2_LFS=https://media.githubusercontent.com/media/ReproducibleBioinformatics/CAR_NGS_V2/main
 # CAR-NGS pipelines (Fairflow): their .bala files are installed from the official repository, not copied here
 CARNGS_REPO=${ONAIR_CARNGS_REPO:-Fairflow-BioinformaticsFramework/CAR-NGS_Backend}
+ARC_REFERENCE_URL=${ARC_REFERENCE_URL:-https://cf.10xgenomics.com/supp/cell-arc/refdata-cellranger-arc-GRCh38-2020-A-2.0.0.tar.gz}
 ONAIR_EXAMPLES_URL=${ONAIR_EXAMPLES_URL:-https://github.com/jupydoCompatibleDockerImages/onair-flow/releases/download/examples-v1}
 
 while (( $# )); do
@@ -101,6 +102,16 @@ if (( WITH_ARC )); then
   info "Pulling cellranger-arc (repbioinfo/cellranger_atac, about 26 GB)"
   docker pull -q repbioinfo/cellranger_atac:latest >/dev/null
   docker build -q -t onair/arc-count:0.1 "$REPO/modules/arc_count" >/dev/null && ok "onair/arc-count:0.1"
+  # GRCh38 reference published by 10x Genomics (about 15 GB): needed by arc_count and by the FASTQ example
+  R=$DATA/references/refdata-cellranger-arc-GRCh38-2020-A-2.0.0
+  if [[ ! -f "$R/reference.json" ]]; then
+    info "Downloading the cellranger-arc GRCh38 reference (about 15 GB) to $DATA/references"
+    mkdir -p "$DATA/references"
+    curl -sfL "$ARC_REFERENCE_URL" | tar -xz -C "$DATA/references" && ok "reference $R" \
+      || warn "reference not downloaded: get it from $ARC_REFERENCE_URL into $DATA/references"
+  else
+    ok "reference $R"
+  fi
 else
   warn "cellranger-arc not installed (use --with-arc): the arc_count module will not run"
 fi
