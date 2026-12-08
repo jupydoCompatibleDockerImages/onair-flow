@@ -201,7 +201,8 @@ all users would share one counter. Every page is sent with a Content-Security-Po
 
 | Example | What it runs | Time on a laptop |
 |---|---|---|
-| *OnAir · DV90 example* | scATOMIC on 250 DV90 cells, then the three CNA tools with 5 bootstrap replicates and the consensus report | ~30–60 min |
+| *OnAir · cell line example* | one anonymised cancer cell line (250 cells): the three CNA tools with 5 bootstrap replicates and the consensus report, then CNA from the RNA of the same cells compared with the ATAC calls | ~30–60 min |
+| *OnAir · cell line batch example* | the same for every sample folder (Batch tab, two cell lines) | ~1–2 h |
 | *Bulk RNA-seq · CAR_NGS_V2 example* | full bulk pipeline on the Drosophila test set (QC → DESeq2 → filter) | ~30 min |
 | *Single cell · rCASC2 example* | cellranger index + count on PBMC chr21 (needs the rCASC2 images) | ~20 min |
 | *OnAir · full multiome pipeline* | template: decrypt → cellranger-arc → scATOMIC → CNA consensus | hours per sample |
@@ -261,6 +262,16 @@ than 30 normal cells AtaCNV falls back to its automatic reference.
 Files: `consensus_bins.tsv` (per 1 Mb bin, every tool and the consensus), `consensus_arms.tsv`,
 `consensus_cell_calls.tsv.gz` (per cell × bin), `robustness_summary.tsv`, and every tool's own
 results in `tools/<tool>/full/` and `tools/<tool>/boot_XX/`.
+
+## The RNA CNA module (`rna_cnv`)
+
+An independent check of the ATAC calls with the RNA of the same cells (multiome): infercnvpy on the
+cellranger-arc matrix, with the same normal cells as reference. Each cell's score per chromosome arm is a
+z-score against the reference cells; a cell carries a gain/loss when |z| > 3, the sample when at least 30%
+of the analysed cells do (as in the CNA module). At most 5,000 analysed cells are used (random, fixed seed).
+Given the `cna_consensus` output of the same sample, it also reports the per-arm agreement (Cohen's κ) and
+the per-cell correlation between ATAC and RNA. Files: `rna_cnv_arms.tsv`, `rna_cnv_cell_arm_z.tsv.gz`,
+`rna_cnv_cell_arm_calls.tsv.gz`, `rna_cnv_heatmap.png`, `atac_vs_rna_*.tsv`.
 
 ---
 

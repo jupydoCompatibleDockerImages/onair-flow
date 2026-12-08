@@ -19,7 +19,7 @@ CAR_NGS_V2_ZIP=https://github.com/ReproducibleBioinformatics/CAR_NGS_V2/archive/
 CAR_NGS_V2_LFS=https://media.githubusercontent.com/media/ReproducibleBioinformatics/CAR_NGS_V2/main
 # CAR-NGS pipelines (Fairflow): their .bala files are installed from the official repository, not copied here
 CARNGS_REPO=${ONAIR_CARNGS_REPO:-Fairflow-BioinformaticsFramework/CAR-NGS_Backend}
-ONAIR_EXAMPLE_URL=${ONAIR_EXAMPLE_URL:-}   # optional remote tarball of examples/onair_dv90
+ONAIR_EXAMPLES_URL=${ONAIR_EXAMPLES_URL:-https://github.com/jupydoCompatibleDockerImages/onair-flow/releases/download/examples-v1}
 
 while (( $# )); do
   case $1 in
@@ -77,6 +77,7 @@ get_image onair/flow-gui:0.1 onair-flow-gui "$REPO" "$REPO/gui/Dockerfile"
 info "Preparing module images"
 get_image onair/decrypt:0.1 onair-decrypt "$REPO/modules/decrypt"
 get_image onair/scatomic:0.1 onair-scatomic "$REPO/modules/scatomic"
+get_image onair/rna_cnv:0.1 onair-rna-cnv "$REPO/modules/rna_cnv"
 
 if (( ! BUILD )) && docker pull -q "$REGISTRY/onair-cna:latest" >/dev/null 2>&1; then
   docker tag "$REGISTRY/onair-cna:latest" onair/cna:0.1 && ok "onair/cna:0.1 (pulled)"
@@ -212,20 +213,15 @@ if (( EXAMPLES )); then
   resolve_lfs "$E/bulk_rnaseq" BulkRNASeq/testdata
   resolve_lfs "$E/rcasc2" rCASC2/testdata
   ok "bulk RNA-seq (Drosophila, 15 FASTQ) and rCASC2 (PBMC chr21) test data"
-  if [[ ! -d "$E/onair_dv90/atac" ]]; then
-    if [[ -d "$REPO/examples/onair_dv90/atac" ]]; then
-      cp -r "$REPO/examples/onair_dv90" "$E/"
-      # the fragment file is split in parts under the GitHub 100 MB limit
-      if ls "$E"/onair_dv90/atac/atac_fragments.tsv.gz.part* >/dev/null 2>&1; then
-        cat "$E"/onair_dv90/atac/atac_fragments.tsv.gz.part* > "$E/onair_dv90/atac/atac_fragments.tsv.gz"
-        rm -f "$E"/onair_dv90/atac/atac_fragments.tsv.gz.part*
-      fi
-    elif [[ -n "$ONAIR_EXAMPLE_URL" ]]; then
-      curl -sfL "$ONAIR_EXAMPLE_URL" | tar -xz -C "$E"
+  # OnAir examples (anonymised), attached to a GitHub release of this repo:
+  #   onair_cell_lines  two cancer cell lines, 250 cells each: ATAC fragments + RNA matrix (CNA, RNA CNA, batch)
+  #   onair_fastq_mini  public 10x multiome PBMC reads, reduced: FASTQ for cellranger-arc (one sample and a batch folder)
+  for t in onair_cell_lines onair_fastq_mini; do
+    if [[ ! -d "$E/$t" ]]; then
+      curl -sfL "$ONAIR_EXAMPLES_URL/$t.tar.gz" | tar -xz -C "$E" 2>/dev/null || rm -rf "$E/$t"
     fi
-  fi
-  [[ -d "$E/onair_dv90/atac" ]] && ok "OnAir DV90 example (250 cells, ATAC fragments + RNA)" \
-    || warn "OnAir DV90 example not available (set ONAIR_EXAMPLE_URL or put it in examples/onair_dv90)"
+    [[ -d "$E/$t" ]] && ok "OnAir example $t" || warn "OnAir example $t not available ($ONAIR_EXAMPLES_URL/$t.tar.gz)"
+  done
 fi
 [[ -n "$CAR" ]] && rm -rf "$(dirname "$CAR")"
 

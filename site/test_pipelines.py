@@ -97,7 +97,7 @@ MODULES = [  # name, module id, values
     ("wgs_pipeline", "carngs_wholegenomesequencing/wgs_pipeline", {"projectDir": C / "WholeGenomeSequencing/project",
         "configDir": C / "WholeGenomeSequencing/config", "config_file": "config.sh"}),
 ]
-WORKFLOWS = [("onair_dv90", "onair_dv90_example.json"), ("rcasc2", "rcasc2_example.json"), ("docker4seq_v2", "bulk_rnaseq_example.json")]
+WORKFLOWS = [("onair_cell_line", "onair_cell_line_example.json"), ("rcasc2", "rcasc2_example.json"), ("docker4seq_v2", "bulk_rnaseq_example.json")]
 
 
 def wait(job_id):

@@ -1,7 +1,7 @@
 onair.env
 __pycache__/
 *.pyc
-# DV90 example (250 cells, our BE2 experiment): the fragment file is versioned in parts under 100 MB
-examples/onair_dv90/atac/atac_fragments.tsv.gz
+# example data are attached to a GitHub release (examples-v1), not versioned
+examples/onair_*/
 site/site.env
 tls/

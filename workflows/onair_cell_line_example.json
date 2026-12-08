@@ -1,0 +1,48 @@
+{
+ "name": "OnAir \u00b7 cell line example (CNA from ATAC and RNA)",
+ "description": "One anonymised cancer cell line (sample_A, 250 cells): AtaCNV/epiAneufinder/CONGASp with bootstrap and consensus on the ATAC fragments, then CNA from the RNA of the same cells compared with the ATAC calls. Cell lines have no normal cells, so both run in automatic mode.",
+ "nodes": [
+  {
+   "id": "n1",
+   "module": "onair_multiome/cna_consensus",
+   "label": "CNA consensus (ATAC)",
+   "x": 60,
+   "y": 60,
+   "values": {
+    "inputdir": "$DATA/examples/onair_cell_lines/sample_A",
+    "fragments": "atac_fragments.tsv.gz",
+    "barcodes": "barcodes.tsv",
+    "tools": "atacnv,epianeufinder,congas",
+    "n_boot": "5",
+    "boot_fraction": "0.8",
+    "threads": "8",
+    "gain_thr": "1.05",
+    "loss_thr": "0.95",
+    "min_cell_frac": "0.3"
+   }
+  },
+  {
+   "id": "n2",
+   "module": "onair_multiome/rna_cnv",
+   "label": "CNA from RNA + comparison",
+   "x": 460,
+   "y": 140,
+   "values": {
+    "inputdir": "$DATA/examples/onair_cell_lines/sample_A",
+    "matrix": "filtered_feature_bc_matrix",
+    "window_size": "250",
+    "threads": "4",
+    "z_thr": "3",
+    "min_cell_frac": "0.3"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "n1",
+   "from_port": "outdir",
+   "to": "n2",
+   "to_port": "cna_dir"
+  }
+ ]
+}

@@ -49,6 +49,9 @@ jobs:
           - name: onair-scatomic
             context: modules/scatomic
             dockerfile: modules/scatomic/Dockerfile
+          - name: onair-rna-cnv
+            context: modules/rna_cnv
+            dockerfile: modules/rna_cnv/Dockerfile
     steps:
       - uses: actions/checkout@v4
 

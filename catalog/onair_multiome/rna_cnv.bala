@@ -1,0 +1,79 @@
+[research]
+name=rna_cnv
+description=Copy-number alterations from the RNA of single-cell multiome data (infercnvpy, hg38), summarised per chromosome arm: each cell's arm score is a z-score against the reference (normal) cells, a cell carries a gain/loss when |z| exceeds z_thr, the sample when at least min_cell_frac of the analysed cells do (at most 5,000 analysed cells, sampled at random with a fixed seed). Optionally compares the result with the ATAC calls of cna_consensus for the same sample (per arm and per cell), an independent check of the copy-number calls.
+#
+[run]
+command=docker run --rm
+script=python3 /opt/rna_cnv/rna_cnv.py
+image=onair/rna_cnv:0.1
+usage=<inputdir> <outdir> <matrix> <normal_barcodes> <cells> <window_size> <threads> <z_thr> <min_cell_frac> <cna_dir>
+#
+[directory]
+name=workdir
+description=Working folder
+flag=io
+mount=/workDir
+#
+[directory]
+name=inputdir
+description=cellranger-arc outs folder (with the filtered_feature_bc_matrix folder)
+flag=ro
+mount=/in
+#
+[directory]
+name=outdir
+description=Results: rna_cnv_arms.tsv, rna_cnv_cell_arm_z.tsv.gz, rna_cnv_cell_arm_calls.tsv.gz, rna_cnv_heatmap.png, atac_vs_rna_*.tsv
+flag=out
+mount=/out
+#
+[directory]
+name=cna_dir
+description=Optional output folder of cna_consensus for the same sample, to compare ATAC and RNA calls
+flag=ro
+mount=/cna
+optional=true
+#
+[file]
+name=normal_barcodes
+format=barcodes
+description=Reference (normal) cell barcodes, one per line, e.g. normal_barcodes.txt of normal_from_annotation or scATOMIC. Without it the mean of all cells is the reference
+flag=ro
+optional=true
+#
+[file]
+name=cells
+format=barcodes
+description=Optional list of the cells to analyse besides the reference (e.g. tumour cells); without it every non-reference cell is analysed
+flag=ro
+optional=true
+#
+[parameter]
+name=matrix
+description=10x matrix folder inside inputdir
+default=filtered_feature_bc_matrix
+#
+[parameter]
+name=window_size
+description=Number of genes in the infercnvpy smoothing window
+default=250
+#
+[parameter]
+name=threads
+description=Number of cores
+default=8
+#
+[parameter]
+name=z_thr
+description=A cell carries a gain (loss) on an arm when its arm z-score against the reference cells is above z_thr (below -z_thr)
+default=3
+#
+[parameter]
+name=min_cell_frac
+description=Minimum fraction of analysed cells carrying an alteration for an arm to be called altered at sample level (as in cna_consensus)
+default=0.3
+#
+[output]
+name=rna_arms
+path=rna_cnv_arms.tsv
+format=tsv
+description=Per-arm gain/loss fractions and call from the RNA
