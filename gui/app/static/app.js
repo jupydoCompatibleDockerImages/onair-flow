@@ -170,7 +170,8 @@ function showModule(id) {
     ${m.image_present ? "" : `<div class="meta warn">${imageNote(m)}</div>`}
     ${req.map(i => fieldHtml(i)).join("") || '<div class="help">Nothing to fill in: the defaults are ready.</div>'}
     <div class="actions"><button class="primary" id="mod-run">▶ Run</button>
-      <button class="ghost" id="mod-add-wf">Add to workflow</button></div>
+      <button class="ghost" id="mod-add-wf">Add to workflow</button>
+      ${id.startsWith("mine/") || (ME.admin && id.startsWith("user/")) ? '<button class="ghost danger" id="mod-del">Delete module</button>' : ""}</div>
     ${fold("Advanced options", adv.length, adv.map(i => fieldHtml(i)).join(""))}
     ${fold("Outputs", outs.length, outs.map(i => fieldHtml(i)).join(""))}
     <details class="fold"><summary>Technical details</summary>
@@ -193,6 +194,12 @@ function showModule(id) {
     location.href = `/api/modules/export?id=${encodeURIComponent(id)}&lang=${$("#exp-lang").value}&function=${$("#exp-fn").checked}`;
   };
   $("#mod-add-wf").onclick = () => { showTab("workflow"); addNode(id, 120 + Math.random() * 200, 80 + Math.random() * 200); };
+  if ($("#mod-del")) $("#mod-del").onclick = async () => {
+    if (!confirm(`Delete the module ${m.name}? This cannot be undone.`)) return;
+    try { await api(`/api/modules?id=${encodeURIComponent(id)}`, { method: "DELETE" }); toast(`${m.name} deleted`);
+      await loadModules(); $("#module-detail").innerHTML = ""; }
+    catch (err) { toast(err.message, true); }
+  };
 }
 
 // ── workflow editor ──
@@ -659,7 +666,7 @@ $("#pwd-form").onsubmit = async e => {
     $("#whoami").textContent = info.user + (info.admin ? " (admin)" : "");
     $("#status").textContent = info.docker ? "" : "docker NOT reachable";
     $("#tab-btn-users").classList.toggle("hidden", !info.admin);
-    $("#bala-upload-label").classList.toggle("hidden", !info.admin);
+    $("#bala-upload-label").classList.remove("hidden");   // admins: shared catalog; users: their own "My modules"
     if (info.admin) { loadUsers(); setInterval(loadUsers, 15000); }
     await loadModules(); await loadWorkflowList(); loadJobs();
     setInterval(loadJobs, 5000);

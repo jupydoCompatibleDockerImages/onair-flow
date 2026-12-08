@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -30,18 +31,19 @@ import batch as batchmod
 from transfers import PART, Imports, Uploads
 import baryon_addon
 import twofa
-from bala import BalaError, parse
+from bala import BalaError, check_restricted_bala, parse
 from engine import Engine
 
 DATA_ROOT = Path(os.environ.get("ONAIR_DATA", "/data")).resolve()
 CATALOG = Path(os.environ.get("ONAIR_CATALOG", "/opt/onair/catalog"))
 WORKFLOWS = Path(os.environ.get("ONAIR_WORKFLOWS", "/opt/onair/workflows"))
 STATIC = Path(__file__).parent / "static"
-USER_MODULES = DATA_ROOT / ".onair" / "modules"
+USER_MODULES = DATA_ROOT / ".onair" / "modules"          # uploaded by admins: shared with everyone
+PRIVATE_MODULES = DATA_ROOT / ".onair" / "user_modules"  # uploaded by users: <username>/<name>.bala, owner only
 USER_WORKFLOWS = DATA_ROOT / ".onair" / "workflows"
 USERS_DIR = DATA_ROOT / "users"
 SHARED_RO = [DATA_ROOT / "examples", DATA_ROOT / "shared"]   # readable by every user
-for d in (USER_MODULES, USER_WORKFLOWS, USERS_DIR, *SHARED_RO):
+for d in (USER_MODULES, PRIVATE_MODULES, USER_WORKFLOWS, USERS_DIR, *SHARED_RO):
     d.mkdir(parents=True, exist_ok=True)
 
 
@@ -105,6 +107,7 @@ def safe_path(path: str, user: User, write: bool = False) -> Path:
 def check_values(module_id: str, values: dict, user: User):
     """Inputs must be readable by the user, outputs writable; parameters are free text.
     Paths are replaced in place by their checked absolute form, so the engine mounts exactly what was checked."""
+    _check_module_access(module_id, user)
     b = get_module(module_id)
     # item names are case-insensitive (the parser lowercases them): normalise the keys first, so that no value can
     # skip the path check by being spelled differently
@@ -403,17 +406,30 @@ def info(user: User = Depends(current_user)):
 EXT_CATALOG = DATA_ROOT / ".onair" / "catalog"
 
 
-def _catalog_files() -> dict[str, Path]:
+def _catalog_files(user: User | None = None) -> dict[str, Path]:
+    """Module id -> .bala. With a user: the shared catalog plus that user's own uploads (mine/<username>/<name>);
+    without one (the engine, after the request was checked): every module."""
     out = {}
     for base, prefix in ((CATALOG, ""), (EXT_CATALOG, ""), (USER_MODULES, "user/")):
         for f in sorted(base.rglob("*.bala")):
             out[prefix + str(f.relative_to(base).with_suffix(""))] = f
+    owners = [PRIVATE_MODULES / user.username] if user else [d for d in PRIVATE_MODULES.iterdir() if d.is_dir()]
+    for d in owners:
+        for f in sorted(d.glob("*.bala")):
+            out[f"mine/{d.name}/{f.stem}"] = f
     return out
+
+
+def _check_module_access(module_id: str, user: User):
+    """Uploaded modules are private: only their owner can see, run or export them."""
+    parts = module_id.split("/")
+    if parts[0] == "mine" and (len(parts) != 3 or parts[1] != user.username):
+        raise HTTPException(404, "module not found")
 
 
 def _group_info() -> dict[str, dict]:
     """group folder -> {"title", "parent"}; "parent" (optional) nests the group under a collection, e.g. CAR-NGS."""
-    info = {"user": {"title": "Uploaded modules", "parent": ""}}
+    info = {"user": {"title": "Uploaded modules", "parent": ""}, "mine": {"title": "My modules", "parent": ""}}
     for f in [*CATALOG.glob("*/group.json"), *EXT_CATALOG.glob("*/group.json")]:
         g = json.loads(f.read_text())
         info[f.parent.name] = {"title": g.get("title", f.parent.name), "parent": g.get("parent", "")}
@@ -428,7 +444,9 @@ def get_module(module_id: str):
     f = _catalog_files().get(module_id)
     if not f:
         raise BalaError(f"module not found: {module_id}")
-    return parse(f.read_text(), str(f))
+    b = parse(f.read_text(), str(f))
+    b.restricted = module_id.startswith("mine/")   # a user's own upload: only a safe docker command may run
+    return b
 
 
 engine = Engine(DATA_ROOT, get_module, max_running=lambda: max(1, service_settings()["max_running_jobs"]))
@@ -446,10 +464,10 @@ def _image_present(image: str) -> bool:
 
 
 @app.get("/api/modules")
-def modules(_: User = Depends(current_user)):
+def modules(user: User = Depends(current_user)):
     groups = _group_info()
     out = []
-    for mid, f in _catalog_files().items():
+    for mid, f in _catalog_files(user).items():
         group = mid.split("/")[0] if "/" in mid else "other"
         g = groups.get(group, {"title": group, "parent": ""})
         meta = {"id": mid, "group": group, "group_title": g["title"], "group_parent": g["parent"]}
@@ -462,26 +480,52 @@ def modules(_: User = Depends(current_user)):
 
 
 @app.post("/api/modules")
-async def upload_module(bala: UploadFile = File(...), _: User = Depends(current_admin)):
-    """Admins only: a .bala decides which docker command runs on the host."""
+async def upload_module(bala: UploadFile = File(...), user: User = Depends(current_user)):
+    """Admins add to the shared catalog; any other user adds a private module, kept in their own list.
+    A .bala decides which docker command runs on the host, so a user's module may only use a plain
+    'docker run' (no volumes, privileges or resource options: see bala.check_restricted)."""
     text = (await bala.read()).decode()
     ok, errors, warns = baryon_addon.validate(text)
     if not ok:
         raise HTTPException(400, "Not a valid .bala (Baryon): " + "; ".join(errors))
     try:
         b = parse(text, bala.filename or "module.bala")
+        if not user.is_superuser:
+            check_restricted_bala(b)
     except BalaError as e:
         raise HTTPException(400, str(e))
-    (USER_MODULES / f"{b.name}.bala").write_text(text)
-    return {"id": f"user/{b.name}", "warnings": warns + b.warnings}
+    if user.is_superuser:
+        (USER_MODULES / f"{b.name}.bala").write_text(text)
+        return {"id": f"user/{b.name}", "warnings": warns + b.warnings}
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", user.username) or user.username.startswith("."):
+        raise HTTPException(400, "user name not usable as a folder name")
+    d = PRIVATE_MODULES / user.username
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{b.name}.bala").write_text(text)
+    return {"id": f"mine/{user.username}/{b.name}", "warnings": warns + b.warnings}
+
+
+@app.delete("/api/modules")
+def delete_module(id: str, user: User = Depends(current_user)):
+    """Owners delete their own uploads; admins also the shared uploads (user/...). Built-in modules stay."""
+    parts = id.split("/")
+    if parts[0] == "mine":
+        _check_module_access(id, user)
+    elif not (parts[0] == "user" and user.is_superuser):
+        raise HTTPException(403, "only your own uploaded modules can be deleted")
+    f = _catalog_files(user).get(id)
+    if not f:
+        raise HTTPException(404, "module not found")
+    f.unlink()
+    return {"deleted": id}
 
 
 @app.get("/api/modules/export")
-def export_module(id: str, lang: str = "all", function: bool = False, _: User = Depends(current_user)):
+def export_module(id: str, lang: str = "all", function: bool = False, user: User = Depends(current_user)):
     """Front ends generated by baryonlang (python, r, bash, nextflow, streamflow, galaxy)."""
     if lang not in BARYON_LANGS:
         raise HTTPException(400, f"lang must be one of {BARYON_LANGS}")
-    f = _catalog_files().get(id)
+    f = _catalog_files(user).get(id)
     if not f:
         raise HTTPException(404, "module not found")
     with tempfile.TemporaryDirectory() as tmp:
@@ -800,12 +844,12 @@ def get_workflow(kind: str, fname: str, user: User = Depends(current_user)):
 
 
 @app.post("/api/workflows/export")
-async def export_workflow(req: Request, lang: str = "all", function: bool = False, _: User = Depends(current_user)):
+async def export_workflow(req: Request, lang: str = "all", function: bool = False, user: User = Depends(current_user)):
     """Baryon front ends of every module of a workflow, one folder per node, plus the workflow JSON."""
     if lang not in BARYON_LANGS:
         raise HTTPException(400, f"lang must be one of {BARYON_LANGS}")
     wf = await req.json()
-    files = _catalog_files()
+    files = _catalog_files(user)
     buf = io.BytesIO()
     with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(buf, "w") as z:
         z.writestr("workflow.json", json.dumps(wf, indent=1))

@@ -79,6 +79,7 @@ class Bala:
     items: list[Item]
     warnings: list[str]
     source: str = ""
+    restricted: bool = False      # uploaded by a non-admin user: only a safe 'docker run' (see check_restricted)
 
     def item(self, name: str) -> Item | None:
         return next((i for i in self.items if i.name == name), None)
@@ -206,6 +207,46 @@ def parse(text: str, source: str = "") -> Bala:
         command=run["command"].strip(), script=run["script"].strip(), image=run["image"].strip(),
         usage=usage, items=items, warnings=warnings, source=source,
     )
+
+
+# A .bala uploaded by a non-admin user may not choose docker options: anything beyond these could reach the host
+# (volumes, --privileged, capabilities, devices, host network/pid) or lift the resource caps (--memory, --cpus).
+RESTRICTED_FLAGS = {"--rm", "--init", "-i", "-t", "-it"}
+RESTRICTED_WITH_VALUE = {"-e", "--env", "-w", "--workdir"}
+IMAGE_RE = re.compile(r"^(docker://)?[a-z0-9][a-z0-9._/-]*(:[\w.-]+)?(@sha256:[0-9a-f]{64})?$")
+
+
+def check_restricted(cmd: list[str], image: str):
+    """Raise BalaError unless cmd is 'docker run' with only harmless options and image is a plain image name."""
+    if cmd[:2] != ["docker", "run"]:
+        raise BalaError("uploaded modules must use 'docker run' (or 'singularity exec' without binds)")
+    i = 2
+    while i < len(cmd):
+        a = cmd[i]
+        if a in RESTRICTED_FLAGS:
+            i += 1
+        elif a in RESTRICTED_WITH_VALUE and i + 1 < len(cmd):
+            i += 2
+        elif any(a.startswith(f + "=") for f in ("--env", "--workdir")):
+            i += 1
+        else:
+            raise BalaError(f"docker option '{a}' is not allowed in an uploaded module "
+                            f"(allowed: {', '.join(sorted(RESTRICTED_FLAGS | RESTRICTED_WITH_VALUE))}); "
+                            "folders are mounted from the [directory]/[file] sections")
+    if not IMAGE_RE.match(image):
+        raise BalaError(f"invalid image name: {image}")
+
+
+def check_restricted_bala(b: "Bala"):
+    """Upload-time check of a non-admin .bala (the same check runs again before every job)."""
+    if re.search(r"<[^>]+>", b.command):
+        raise BalaError("uploaded modules cannot use placeholders in the [run] command")
+    cmd, image = split_args(b.command), b.image
+    if cmd and cmd[0] in ("singularity", "apptainer"):
+        if any(a in ("-B", "--bind", "--mount") or a.startswith(("--bind=", "-B=")) for a in cmd):
+            raise BalaError("uploaded modules cannot bind host folders: use [directory]/[file] sections")
+        cmd, image = singularity_to_docker(cmd, image)
+    check_restricted(cmd, image)
 
 
 def split_args(template: str) -> list[str]:
@@ -337,6 +378,8 @@ def build_command(b: Bala, values: dict[str, str], container_name: str) -> tuple
         cmd, image = singularity_to_docker(cmd, image)
     if cmd[:2] != ["docker", "run"]:
         raise BalaError("the command must be 'docker run ...' or 'singularity exec ...'")
+    if b.restricted:
+        check_restricted(cmd, image)
     argv = cmd[:2] + ["--name", container_name] + cmd[2:] + mounts + [image] \
         + split_args(b.script) + sub(b.usage)
     return argv, {"scratch": str(scratch)}

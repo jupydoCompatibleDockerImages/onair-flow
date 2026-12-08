@@ -166,3 +166,41 @@ def test_value_names_are_case_insensitive(tmp_path):
     job = {"run_dir": str(tmp_path / "run"), "edges": []}
     vals = e._resolve(job, {"id": "n1", "values": {"projectDir": str(src)}}, b, {})
     assert vals["projectdir"] == str(src)
+
+
+# ── modules uploaded by non-admin users: only a safe docker command ──
+from bala import check_restricted, check_restricted_bala  # noqa: E402
+
+
+def _user_bala(command, image="demo:1"):
+    return parse(BALA.replace("command=docker run --rm", f"command={command}").replace("image=demo:1", f"image={image}"))
+
+
+@pytest.mark.parametrize("command", ["docker run --rm", "docker run --rm --init -e LANG=C -w /data",
+                                     "singularity exec --cleanenv"])
+def test_restricted_accepts_plain_commands(command):
+    check_restricted_bala(_user_bala(command))
+
+
+@pytest.mark.parametrize("command", ["docker run --rm --privileged", "docker run --rm -v /:/host",
+                                     "docker run --rm --volume=/etc:/etc", "docker run --rm --network host",
+                                     "docker run --rm --memory 500g", "docker run --rm --cap-add SYS_ADMIN",
+                                     "docker run --rm --pid=host", "docker run --rm --device /dev/sda",
+                                     "singularity exec -B /etc:/etc", "docker exec", "docker run --rm <sep>"])
+def test_restricted_rejects_host_access(command):
+    with pytest.raises(BalaError):
+        check_restricted_bala(_user_bala(command))
+
+
+@pytest.mark.parametrize("image", ["--privileged", "ubuntu -v /:/h", "UPPER/case"])
+def test_restricted_rejects_odd_images(image):
+    with pytest.raises(BalaError):
+        check_restricted(["docker", "run", "--rm"], image)
+
+
+def test_restricted_is_checked_again_when_the_job_runs(tmp_path):
+    b = _user_bala("docker run --rm --privileged")
+    b.restricted = True
+    with pytest.raises(BalaError):
+        build_command(b, {"inputdir": str(tmp_path), "outdir": str(tmp_path / "o"), "matrix_path": str(tmp_path / "m.tsv"),
+                          "sample": "s"}, "c1")
