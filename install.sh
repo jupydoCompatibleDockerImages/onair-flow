@@ -20,7 +20,6 @@ CAR_NGS_V2_LFS=https://media.githubusercontent.com/media/ReproducibleBioinformat
 # CAR-NGS pipelines (Fairflow): their .bala files are installed from the official repository, not copied here
 CARNGS_REPO=${ONAIR_CARNGS_REPO:-Fairflow-BioinformaticsFramework/CAR-NGS_Backend}
 ARC_REFERENCE_URL=${ARC_REFERENCE_URL:-https://cf.10xgenomics.com/supp/cell-arc/refdata-cellranger-arc-GRCh38-2020-A-2.0.0.tar.gz}
-ONAIR_EXAMPLES_URL=${ONAIR_EXAMPLES_URL:-https://github.com/jupydoCompatibleDockerImages/onair-flow/releases/download/examples-v1}
 
 while (( $# )); do
   case $1 in
@@ -224,14 +223,12 @@ if (( EXAMPLES )); then
   resolve_lfs "$E/bulk_rnaseq" BulkRNASeq/testdata
   resolve_lfs "$E/rcasc2" rCASC2/testdata
   ok "bulk RNA-seq (Drosophila, 15 FASTQ) and rCASC2 (PBMC chr21) test data"
-  # OnAir examples (anonymised), attached to a GitHub release of this repo:
-  #   onair_cell_lines  two cancer cell lines, 250 cells each: ATAC fragments + RNA matrix (CNA, RNA CNA, batch)
-  #   onair_fastq_mini  public 10x multiome PBMC reads, reduced: FASTQ for cellranger-arc (one sample and a batch folder)
+  # OnAir examples (anonymised, small enough to live in this repository):
+  #   onair_cell_lines  two cancer cell lines, 100 cells each: ATAC fragments + RNA matrix (CNA, RNA CNA, batch)
+  #   onair_fastq_mini  public 10x multiome PBMC reads, 2 x 40 cells: FASTQ for cellranger-arc (one sample and a batch folder)
   for t in onair_cell_lines onair_fastq_mini; do
-    if [[ ! -d "$E/$t" ]]; then
-      curl -sfL "$ONAIR_EXAMPLES_URL/$t.tar.gz" | tar -xz -C "$E" 2>/dev/null || rm -rf "$E/$t"
-    fi
-    [[ -d "$E/$t" ]] && ok "OnAir example $t" || warn "OnAir example $t not available ($ONAIR_EXAMPLES_URL/$t.tar.gz)"
+    [[ -d "$E/$t" ]] || cp -r "$REPO/examples/$t" "$E/"
+    [[ -d "$E/$t" ]] && ok "OnAir example $t" || warn "OnAir example $t missing from $REPO/examples"
   done
 fi
 [[ -n "$CAR" ]] && rm -rf "$(dirname "$CAR")"

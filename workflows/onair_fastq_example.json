@@ -1,6 +1,6 @@
 {
  "name": "OnAir \u00b7 FASTQ example (cellranger-arc \u2192 CNA from ATAC and RNA)",
- "description": "Mini multiome sample (public 10x PBMC, 100 cells, patient-like depth): cellranger-arc, CNA consensus on the ATAC fragments, CNA from the RNA and the comparison. Normal blood cells: the CNA profile should be flat. Needs cellranger-arc and its GRCh38 reference (install.sh --with-arc).",
+ "description": "Mini multiome sample (public 10x PBMC, 40 cells, patient-like depth): cellranger-arc, CNA consensus on the ATAC fragments, CNA from the RNA and the comparison. Normal blood cells: the CNA profile should be flat. Needs cellranger-arc and its GRCh38 reference (install.sh --with-arc).",
  "nodes": [
   {
    "id": "n1",

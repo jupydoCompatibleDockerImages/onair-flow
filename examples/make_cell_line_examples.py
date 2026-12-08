@@ -4,7 +4,10 @@ Builds the anonymised processed examples (ATAC fragments + RNA matrix) from two 
 a fixed random subset of cells per line, cell barcodes replaced by new random barcodes (the same in ATAC and RNA),
 sample names replaced by sample_A / sample_B, RNA matrix reduced to the Gene Expression features.
 
-Usage: make_cell_line_examples.py <out_dir> <n_cells> NAME:FRAGMENTS:QC_BARCODES:RNA_DIR [...]
+Fragments are downsampled to about <frags_per_cell> per cell (each fragment kept with the same probability), so the
+example is small enough to live in the repository.
+
+Usage: make_cell_line_examples.py <out_dir> <n_cells> <frags_per_cell> NAME:FRAGMENTS:QC_BARCODES:RNA_DIR [...]
   RNA_DIR holds barcodes.tsv, features.tsv (with gene coordinates) and matrix.mtx (cellranger-arc, uncompressed)
 """
 import gzip
@@ -16,7 +19,7 @@ import pysam
 import scipy.io
 import scipy.sparse as sp
 
-out, n_cells = Path(sys.argv[1]), int(sys.argv[2])
+out, n_cells, per_cell = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
 rng = np.random.default_rng(20261208)
 used = set()
 
@@ -29,7 +32,7 @@ def new_barcode():
             return b
 
 
-for spec in sys.argv[3:]:
+for spec in sys.argv[4:]:
     name, frag, qc, rna = spec.split(":")
     d = out / name
     (d / "filtered_feature_bc_matrix").mkdir(parents=True, exist_ok=True)
@@ -40,15 +43,20 @@ for spec in sys.argv[3:]:
 
     # ATAC fragments of the selected cells, barcode column replaced, bgzipped + tabix
     tmp = d / "atac_fragments.tsv"
-    n = 0
-    with gzip.open(frag, "rt") as fi, open(tmp, "w") as fo:
+    lines = []
+    with gzip.open(frag, "rt") as fi:
         for line in fi:
             if line.startswith("#"):
                 continue                      # header lines carry run metadata: dropped
             f = line.split("\t")
             if f[3] in remap:
                 f[3] = remap[f[3]]
-                fo.write("\t".join(f)); n += 1
+                lines.append("\t".join(f))
+    keep = min(1.0, per_cell * n_cells / max(1, len(lines)))
+    sel = rng.random(len(lines)) < keep
+    n = int(sel.sum())
+    with open(tmp, "w") as fo:
+        fo.writelines(l for l, k in zip(lines, sel) if k)
     pysam.tabix_index(str(tmp), preset="bed", force=True)
     with open(d / "barcodes.tsv", "w") as fo:
         fo.write("\n".join(sorted(remap.values())) + "\n")

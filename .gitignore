@@ -1,7 +1,5 @@
 onair.env
 __pycache__/
 *.pyc
-# example data are attached to a GitHub release (examples-v1), not versioned
-examples/onair_*/
 site/site.env
 tls/

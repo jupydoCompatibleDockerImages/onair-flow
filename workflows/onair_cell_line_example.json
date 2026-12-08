@@ -1,6 +1,6 @@
 {
  "name": "OnAir \u00b7 cell line example (CNA from ATAC and RNA)",
- "description": "One anonymised cancer cell line (sample_A, 250 cells): AtaCNV/epiAneufinder/CONGASp with bootstrap and consensus on the ATAC fragments, then CNA from the RNA of the same cells compared with the ATAC calls. Cell lines have no normal cells, so both run in automatic mode.",
+ "description": "One anonymised cancer cell line (sample_A, 100 cells): AtaCNV/epiAneufinder/CONGASp with bootstrap and consensus on the ATAC fragments, then CNA from the RNA of the same cells compared with the ATAC calls. Cell lines have no normal cells, so both run in automatic mode.",
  "nodes": [
   {
    "id": "n1",
