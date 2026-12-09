@@ -27,7 +27,7 @@ fi
 echo "[run_all] $(wc -l < "$MANIFEST") samples, $PARALLEL in parallel"
 
 mkdir -p "$BASE/logs"
-todo=$(while read -r s; do [[ -n "$s" && ! -f "$BASE/results/$s/DONE" ]] && echo "$s"; done < "$MANIFEST")
+todo=$(while read -r s; do if [[ -n "$s" && ! -f "$BASE/results/$s/DONE" ]]; then echo "$s"; fi; done < "$MANIFEST")  # if, not &&: a finished last sample must not stop the script (set -e)
 echo "[run_all] to do: $(echo "$todo" | grep -c . || true)"
 echo "$todo" | grep . | xargs -P "$PARALLEL" -I{} bash -c \
   '"$0/run_sample.sh" {} >> "$1/logs/{}.log" 2>&1 && echo "[run_all] $(date "+%F %T") done {}" || echo "[run_all] $(date "+%F %T") FAILED {} (see logs/{}.log)"' \
